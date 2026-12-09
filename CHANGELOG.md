@@ -13,6 +13,9 @@ Bu proje [Semantik Sürümleme (SemVer)](https://semver.org/) standardını taki
 - **Çözümsüzlük Analizi & Doğrulanmış Alternatifler:** CP-SAT `assumptions` / UNSAT Core + sadeleştirme + matematiksel ön kontrol ile çözümsüzlük nedenleri ve doğrulanmış çözüm alternatifleri eklendi; `optimal`, `feasible`, `infeasible`, `timeout` durumları ayrıldı.
 - **7 Sütunlu Liste & Renkli Excel/PDF Çıktıları:** Soldan sağa `Tarih | Gün | Paramedik | ATT | Gündüz Sürücü | Gece Sürücü | 24 Saat Sürücü` düzeni; tüm personel türleri için hazır + özel renk paleti, WCAG kontrastlı metin ve renkli Excel/PDF dışa aktarımı eklendi.
 - **Ayarlar Genişletmesi:** Aylık maksimum gün aşırı nöbet limiti (varsayılan 3) ve 24s sonrası maksimum dinlenme süresi istasyon bazında yapılandırılabilir hale getirildi.
+- **Yarım Gün Resmi Tatil Desteği (4 Saat Düşüm):** 28 Ekim Cumhuriyet Bayramı Arefesi, Ramazan Bayramı Arefesi, Kurban Bayramı Arefesi ve istasyona özel yarım gün tatiller için aylık zorunlu mesaiden 4 saat düşüm (yıllık izinle çakışmada mükerrer düşüm olmadan) eklendi.
+- **Kullanıcı Kontrollü Personel Renkleri:** Personellere otomatik renk atanması tamamen kaldırıldı; renk atanmayan personeller tabloda, Excel'de ve PDF'de renksiz gösterilir.
+- **Gerçek Vardiya Bitiş Saatli Dinlenme & CP-SAT Ağırlık Garantisi:** Maksimum dinlenme aralığı gerçek vardiya bitiş/başlangıç saatleri (`s_cur - e_prev <= M*24`) üzerinden denetlenir; CP-SAT amaç fonksiyonu ağırlıkları matematiksel katman baskınlığını garanti edecek biçimde kalibre edildi.
 - **Uygulama Sürüm Takibi:** Kök `VERSION` dosyası, `/api/version` ve `/api/health` sürüm uç noktaları, derleme sırasında üretilen `generatedVersion.js`, frontend-backend sürüm uyum kontrolü ve tüm ana ekranlarda sol alt köşede sürekli görünür `v2.0.0 | Derleme: ... | Commit: ...` bileşeni eklendi.
 
 ### Kaldırılanlar

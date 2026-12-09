@@ -142,36 +142,75 @@ def get_person_annual_leave_dates(leaves: Dict[str, Dict[str, str]], pid: str) -
     return out
 
 
+def _holiday_hours_for_date(holidays: object, tarih_iso: str) -> int:
+    """Bir tarih için resmi/özel tatil düşüm saatini (0, 4 veya 8) döndürür."""
+    if not holidays:
+        return 0
+    if isinstance(holidays, dict):
+        val = holidays.get(tarih_iso)
+        if val is None:
+            return 0
+        if isinstance(val, dict):
+            return 4 if val.get("yarim_gun") or int(val.get("saat", 8)) == 4 else 8
+        return 4 if int(val) == 4 else (8 if int(val) >= 8 else max(0, int(val)))
+    # Geriye dönük uyumluluk: set/list olarak tarih dizisi verildiyse tam gün (8 saat)
+    return 8 if tarih_iso in holidays else 0
+
+
 def compute_normal_target(
     yil: int,
     ay: int,
     pid: str,
     leaves: Dict[str, Dict[str, str]],
-    holidays: set,
+    holidays: object,
 ) -> dict:
     """Aylık zorunlu mesai hesabı:
-    hafta içi gün × 8 − hafta içi resmi tatil × 8 − resmi tatil olmayan hafta içi yıllık izin × 8.
+    - Hafta içi (Pzt–Cum) her gün taban 8 saat.
+    - Tam gün resmi tatil: 8 saat düşülür; yarım gün resmi tatil (Arefe / 28 Ekim): 4 saat düşülür.
+    - Hafta içi yıllık izin: o günün tatil dışı kalan çalışma saati (tam günde 8s, yarım gün tatilde 4s,
+      tam gün tatilde 0s) düşülür — böylece mükerrer mesai düşümü asla yapılmaz.
     - Cumartesi ve pazar günleri mesai düşümüne dahil edilmez.
-    - Resmi tatillerle çakışan yıllık izinler mükerrer düşülmez.
     - İzin öncesi 3 boş gün yıllık izin değildir, mesaiden düşülmez.
-    - Birden fazla aya yayılan izinlerde her ay kendi takvim günlerine göre ayrı hesaplanır.
     """
     month_days = iter_days(yil, ay)
     weekdays = [d for d in month_days if d.weekday() < 5]
-    tatil = [d for d in weekdays if d.isoformat() in holidays]
     person_leaves = leaves.get(pid, {})
-    izin_hafta_ici = [
-        d for d in weekdays
-        if d.isoformat() not in holidays and person_leaves.get(d.isoformat()) == "yillik_izin"
-    ]
+
+    full_holiday_days = 0
+    half_holiday_days = 0
+    holiday_hours_deducted = 0
+    leave_days_deducted = 0
+    leave_hours_deducted = 0
+
+    for d in weekdays:
+        iso = d.isoformat()
+        hol_h = _holiday_hours_for_date(holidays, iso)
+        if hol_h >= 8:
+            full_holiday_days += 1
+            holiday_hours_deducted += 8
+        elif hol_h == 4:
+            half_holiday_days += 1
+            holiday_hours_deducted += 4
+
+        if person_leaves.get(iso) == "yillik_izin":
+            remaining_work_h = max(0, 8 - hol_h)
+            if remaining_work_h > 0:
+                leave_hours_deducted += remaining_work_h
+                if hol_h == 0:
+                    leave_days_deducted += 1
+
     izin_toplam_takvim = [
         d for d in month_days
         if person_leaves.get(d.isoformat()) == "yillik_izin"
     ]
+    normal_hedef = max(0, len(weekdays) * 8 - holiday_hours_deducted - leave_hours_deducted)
     return {
         "hafta_ici_gun": len(weekdays),
-        "tatil_gun": len(tatil),
-        "izin_gun": len(izin_hafta_ici),
+        "tatil_gun": full_holiday_days,
+        "yarim_gun_tatil_gun": half_holiday_days,
+        "tatil_saat": holiday_hours_deducted,
+        "izin_gun": leave_days_deducted,
+        "izin_saat": leave_hours_deducted,
         "yillik_izin_toplam_gun": len(izin_toplam_takvim),
-        "normal_hedef": max(0, (len(weekdays) - len(tatil) - len(izin_hafta_ici)) * 8),
+        "normal_hedef": normal_hedef,
     }

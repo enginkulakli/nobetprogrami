@@ -599,3 +599,185 @@ def test_12_full_api_manual_freedom_colors_exports_isolation_and_version(api_cli
 
     rp = api_client.get("/api/schedule/2026/10/export/pdf", headers=ha)
     assert rp.status_code == 200 and rp.content.startswith(b"%PDF")
+
+
+# ==============================================================================
+# 7. OTOMATİK RENK YOKLUĞU, GERÇEK VARDİYA BİTİŞ DİNLENMESİ, YARIM GÜN TATİL
+#    VE CP-SAT AĞIRLIK ÖNCELİK KANITI (Kullanıcı Takip Maddeleri 4, 5, 6, 8)
+# ==============================================================================
+
+def test_13_no_automatic_color_assigned_and_uncolored_excel_pdf(api_client):
+    """Madde 4: Personellere kesinlikle otomatik renk atanmaz; renk atanmayanlar renksiz saklanır ve dışa aktarılır."""
+    admin_tok = _login(api_client, "admin", os.environ["ADMIN_SIFRE"])
+    ah = {"Authorization": f"Bearer {admin_tok}"}
+    sid = api_client.post("/api/stations", json={"ad": "Renk Test İstasyonu"}, headers=ah).json()["id"]
+    h = {**ah, "X-Istasyon-Id": sid}
+
+    # Demo seed -> tüm 10 personel renksiz ("") oluşmalı
+    rs = api_client.post("/api/seed/demo", headers=h)
+    assert rs.status_code == 200 and rs.json()["seeded"] is True
+    people = api_client.get("/api/personnel", headers=h).json()
+    assert len(people) == 10
+    assert all(p["renk"] == "" for p in people), f"Otomatik renk atanmış: {[p['renk'] for p in people]}"
+
+    # Renk vermeden yeni personel oluştur -> renk "" kalmalı
+    new_p = api_client.post("/api/personnel", json={"ad_soyad": "Renksiz ATT", "personel_turu": "att"}, headers=h).json()
+    assert new_p["renk"] == ""
+
+    # Yalnızca bir personele kullanıcı tarafından renk ata
+    colored_pid = people[0]["id"]
+    upd = api_client.patch(f"/api/personnel/{colored_pid}", json={"renk": "#16A34A"}, headers=h).json()
+    assert upd["renk"] == "#16A34A"
+
+    # Renk atanmamış diğer personeller GET sonrası da "" kalmalı
+    people_after = api_client.get("/api/personnel", headers=h).json()
+    for p in people_after:
+        if p["id"] == colored_pid:
+            assert p["renk"] == "#16A34A"
+        else:
+            assert p["renk"] == ""
+
+    # Liste üret -> Excel'de renkli personelde #16A34A dolgusu, renksiz personelde dolgu YOK (patternType is None)
+    gen = api_client.post("/api/schedule/generate", json={"yil": 2026, "ay": 10}, headers=h).json()
+    assert gen["success"] is True
+    wb = openpyxl.load_workbook(io.BytesIO(api_client.get("/api/schedule/2026/10/export/excel", headers=h).content))
+    ws = wb.active
+    colored_name = people[0]["ad_soyad"]
+    saw_colored = False
+    saw_uncolored = False
+    for r in range(2, ws.max_row + 1):
+        for c in range(3, 8):
+            cell = ws.cell(r, c)
+            if not cell.value:
+                continue
+            if cell.value == colored_name:
+                assert cell.fill.fill_type == "solid" and cell.fill.fgColor.rgb.endswith("16A34A")
+                saw_colored = True
+            else:
+                assert cell.fill.fill_type is None
+                saw_uncolored = True
+    assert saw_colored and saw_uncolored
+
+    # Kullanıcı rengi kaldırabilmeli -> tekrar "" olmalı
+    cleared = api_client.patch(f"/api/personnel/{colored_pid}", json={"renk": ""}, headers=h).json()
+    assert cleared["renk"] == ""
+
+
+def test_14_max_rest_calculated_from_real_shift_end_time_and_configurable_in_settings(api_client):
+    """Madde 5: Maksimum dinlenme gerçek vardiya bitiş saatinden hesaplanır (örn 21:00 -> 09:00 = 108s > 96s) ve ayardan değişir."""
+    staff = [_p("P1", "paramedik", surucu_yapabilir=True)]
+    # P1 1 Ekim'de Gündüz Sürücü (09:00-21:00) tutsun, sonraki nöbeti 6 Ekim 09:00 (24s).
+    # Gerçek dinlenme = 1 Ekim 21:00 -> 6 Ekim 09:00 = 108 saat (4.5 gün)!
+    # max_gap = 4 gün (96 saat) iken ihlal olmalı; max_gap = 5 gün (120 saat) iken ihlal OLMAMALI!
+    doc = {
+        "yil": 2026,
+        "ay": 10,
+        "gunler": [
+            {"tarih": "2026-10-01", "surucu_gunduz": "P1"},
+            {"tarih": "2026-10-06", "saglikci_1": "P1"},
+        ],
+    }
+    v4 = compute_violations(doc, staff, {}, targets={"P1": 36}, saglikci_max_nobet_araligi=4)
+    assert any("108 saat" in v["mesaj"] and v["tur"] == "hard" for v in v4), v4
+
+    v5 = compute_violations(doc, staff, {}, targets={"P1": 36}, saglikci_max_nobet_araligi=5)
+    assert not any("108 saat" in v["mesaj"] for v in v5), v5
+
+    # 24s nöbet bitişi (2 Ekim 09:00) -> 6 Ekim 09:00 = tam 96 saat = 4 gün -> max_gap=4 için GEÇERLİ!
+    doc_24 = {
+        "yil": 2026,
+        "ay": 10,
+        "gunler": [
+            {"tarih": "2026-10-01", "saglikci_1": "P1"},
+            {"tarih": "2026-10-06", "saglikci_1": "P1"},
+        ],
+    }
+    v24_4 = compute_violations(doc_24, staff, {}, targets={"P1": 48}, saglikci_max_nobet_araligi=4)
+    assert not any("max_aralik" in v["slot"] and "2026-10-06" in v["tarih"] for v in v24_4)
+
+    # Ayarlardan max_gap güncellenip geri okunabilmeli
+    admin_tok = _login(api_client, "admin", os.environ["ADMIN_SIFRE"])
+    ah = {"Authorization": f"Bearer {admin_tok}"}
+    sid = api_client.post("/api/stations", json={"ad": "Dinlenme Test İstasyonu"}, headers=ah).json()["id"]
+    h = {**ah, "X-Istasyon-Id": sid}
+    r_upd = api_client.patch("/api/scheduler-settings", json={"saglikci_max_nobet_araligi": 6, "max_gun_asiri": 2}, headers=h)
+    assert r_upd.status_code == 200
+    assert r_upd.json() == {"saglikci_max_nobet_araligi": 6, "max_gun_asiri": 2}
+
+
+def test_15_half_day_official_and_custom_holidays_deduct_4_hours_without_double_deduction(api_client):
+    """Madde 6: Yarım günlük resmi tatiller (28 Ekim, Ramazan/Kurban Arefesi) ve özel yarım gün tatiller 4 saat düşer."""
+    hols_2026 = holidays_mod.official_holidays(2026)
+    hol_map = {h["tarih"]: h for h in hols_2026}
+
+    # 2026'daki 3 yarım gün resmi tatil doğrulanır:
+    # 19 Mart (Ramazan Arefesi Perşembe), 26 Mayıs (Kurban Arefesi Salı), 28 Ekim (Cumhuriyet Arefesi Çarşamba)
+    for d_iso in ("2026-03-19", "2026-05-26", "2026-10-28"):
+        assert d_iso in hol_map, f"Yarım gün tatil eksik: {d_iso}"
+        assert hol_map[d_iso]["yarim_gun"] is True
+        assert hol_map[d_iso]["saat"] == 4
+
+    # Ekim 2026: 22 hafta içi gün = 176 saat.
+    # 28 Ekim Çarşamba (yarım gün = 4s) + 29 Ekim Perşembe (tam gün = 8s) -> 12 saat düşüm -> normal_hedef = 164 saat!
+    t_oct = compute_normal_target(2026, 10, "P1", {}, hol_map)
+    assert t_oct["hafta_ici_gun"] == 22
+    assert t_oct["tatil_gun"] == 1
+    assert t_oct["yarim_gun_tatil_gun"] == 1
+    assert t_oct["tatil_saat"] == 12
+    assert t_oct["normal_hedef"] == 164
+
+    # Yıllık izin 28 Ekim (yarım gün) + 29 Ekim (tam gün) günlerine denk gelirse mükerrer düşüm OLMAMALI:
+    # 28 Ekim: 4s tatil + 4s izin = 8s; 29 Ekim: 8s tatil + 0s izin = 8s -> toplam düşüm 16s -> 176 - 16 = 160 saat!
+    leaves_overlap = {"P1": {"2026-10-28": "yillik_izin", "2026-10-29": "yillik_izin"}}
+    t_ov = compute_normal_target(2026, 10, "P1", leaves_overlap, hol_map)
+    assert t_ov["tatil_saat"] == 12
+    assert t_ov["izin_saat"] == 4
+    assert t_ov["normal_hedef"] == 160
+
+    # API üzerinden özel yarım gün tatil eklenince /targets 4 saat daha düşmeli
+    admin_tok = _login(api_client, "admin", os.environ["ADMIN_SIFRE"])
+    ah = {"Authorization": f"Bearer {admin_tok}"}
+    sid = api_client.post("/api/stations", json={"ad": "Yarım Gün Test"}, headers=ah).json()["id"]
+    h = {**ah, "X-Istasyon-Id": sid}
+    pid = api_client.post("/api/personnel", json={"ad_soyad": "Test P", "personel_turu": "paramedik"}, headers=h).json()["id"]
+    t1 = api_client.get("/api/schedule/2026/10/targets", headers=h).json()["targets"][0]
+    assert t1["normal_hedef"] == 164
+    r_add = api_client.post("/api/holidays", json={"tarih": "2026-10-16", "ad": "İdari Yarım Gün", "yarim_gun": True}, headers=h)
+    assert r_add.status_code == 200 and r_add.json()["saat"] == 4 and r_add.json()["yarim_gun"] is True
+    t2 = api_client.get("/api/schedule/2026/10/targets", headers=h).json()["targets"][0]
+    assert t2["normal_hedef"] == 160
+
+
+def test_16_cpsat_objective_weights_mathematically_guarantee_priority_order():
+    """Madde 8: CP-SAT ağırlıklarının katman önceliğini hem matematiksel sınırlarla hem advers senaryo ile kanıtlar."""
+    from engine import cpsat_solver as cs
+
+    # 1) Matematiksel en kötü durum (worst-case) katman baskınlık kanıtı (31 gün, 14 blok):
+    max_driver_quad = cs.W_DRIVER_DEFICIT_QUAD * sum(range(1, 15))
+    max_health_quad = cs.W_HEALTH_DEFICIT_QUAD * sum(range(1, 15))
+    max_ot_non_quad = cs.W_OT_NON_WANTING_QUAD * sum(range(1, 15))
+    max_ot_want_quad = cs.W_OT_WANTING_QUAD * sum(range(1, 15))
+
+    # Tier 1a (12s sürücü açığı) > Tier 1b (12s sağlık açığı + max quad)
+    assert 12 * cs.W_DRIVER_DEFICIT_HR > 12 * cs.W_HEALTH_DEFICIT_HR + max_health_quad
+    # Tier 1b (24s sağlık açığı) > Tier 2 (24s istemeyen OT + max quad + sağlıkçı sürücü bedeli)
+    assert 24 * cs.W_HEALTH_DEFICIT_HR > 24 * cs.W_OT_NON_WANTING_HR + max_ot_non_quad + cs.W_HEALTH_DRIVER_24
+    # Tier 2 (12s istemeyen OT) > Tier 3 (24s isteyen OT + max quad + 12s sağlıkçı sürücü bedeli)
+    assert 12 * cs.W_OT_NON_WANTING_HR > 24 * cs.W_OT_WANTING_HR + max_ot_want_quad + cs.W_HEALTH_DRIVER_12
+    # Sağlıkçı sürücü 24s önceliği > 12s sürücü görevi
+    assert cs.W_HEALTH_DRIVER_12 > cs.W_HEALTH_DRIVER_24 > 0
+    # Tier 3 (12s isteyen OT) > 10 adet tercih ihlali (Tier 4)
+    assert 12 * cs.W_OT_WANTING_HR > 10 * cs.W_UNWANTED_DAY
+    # Tier 4 (1 adet tercih) > tek vardiyalık Tier 5 adalet değişimi
+    assert cs.W_WANTED_DAY_MISS > cs.W_HOLIDAY_QUAD + cs.W_WEEKEND_QUAD + cs.W_SAT_SUN_QUAD + cs.W_DRIVER_DN_IMBALANCE
+
+    # 2) Advers senaryo: P1 ay boyunca 15 gün "nobet_istemiyor" verse bile zorunlu mesaisi (168s) yine de tamamlanır
+    # (Tier 4 tercihler, Tier 1 zorunlu mesainin önüne geçemez!)
+    staff = _std_staff(4, 4, 4, fazla=True)
+    leaves_adv = {"P1": {f"2026-10-{d:02d}": "nobet_istemiyor" for d in range(1, 16)}}
+    targets = {p["id"]: 168 for p in staff}
+    res = solve_monthly_schedule(2026, 10, staff, leaves_adv, holidays=set(), targets=targets)
+    assert res.status in ("optimal", "feasible") and res.validation["valid"]
+    hrs = _hours_by_pid(res.schedule)
+    assert hrs["P1"] >= 168, f"Tercihler zorunlu mesainin önüne geçti: P1={hrs['P1']}"
+

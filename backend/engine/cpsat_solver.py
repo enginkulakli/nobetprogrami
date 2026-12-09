@@ -32,26 +32,35 @@ from engine.validator import validate_schedule
 from models import MonthlySchedule, ShiftDay
 
 
-# Hiyerarşik amaç fonksiyonu ağırlıkları (yüksek öncelikli kurallar daima alttakilere baskındır)
-W_DRIVER_DEFICIT_HR = 1_000_000     # Sürücü zorunlu mesai açığı (saat başı)
-W_HEALTH_DEFICIT_HR = 900_000       # Sağlık personeli zorunlu mesai açığı (saat başı)
-W_DEFICIT_QUAD_UNIT = 150_000       # Eksik mesaiyi eşit dağıtma (24s blok bazlı dışbükey ceza)
-W_OT_NON_WANTING_HR = 200_000       # Fazla mesai istemeyen personele fazla mesai (saat başı)
-W_OT_NON_WANTING_QUAD = 80_000      # İstemeyen fazla mesaisini eşit yayma
-W_OT_WANTING_HR = 40_000            # Fazla mesai isteyen personele fazla mesai (saat başı)
-W_OT_WANTING_QUAD = 25_000          # İsteyenler arasında adil fazla mesai dağılımı
-W_HEALTH_DRIVER_24 = 25_000         # Sürücü yetkili sağlıkçı 24s sürücü görevi (sürücü önceliği korunur, 24s > 12s)
-W_HEALTH_DRIVER_12 = 60_000         # Sürücü yetkili sağlıkçı 12s sürücü görevi (24s mümkün değilse)
-W_UNWANTED_DAY = 8_000              # "Nöbet istemiyorum" gününe atama cezası
-W_WANTED_DAY_MISS = 4_000           # "Nöbet tutmak istiyorum" gününü kaçırma cezası
-W_HOLIDAY_QUAD = 1_500              # Resmi tatil adaleti (dışbükey)
-W_WEEKEND_QUAD = 1_200              # Hafta sonu toplam adaleti (dışbükey)
-W_SAT_SUN_QUAD = 500                # Cumartesi ve Pazar ayrı ayrı adalet (dışbükey)
-W_DRIVER_DN_IMBALANCE = 1_000       # Sürücü gündüz/gece farkı |gündüz - gece|
-W_DRIVER_STREAK_3 = 400             # Aynı 12s vardiyada 3 gün üst üste yumuşak ceza
-W_GUN_ASIRI_UNIT = 350              # Gereksiz gün aşırı nöbetleri azaltma + adil dağıtım
-W_GUN_ASIRI_QUAD = 400              # Gün aşırı dışbükey denge
-W_NORMAL_DRIVER_24_TIE = 50         # Eşit koşullarda normal sürücülerde 12s vardiya dengesini koruma
+# Matematiksel olarak ayrıştırılmış hiyerarşik amaç fonksiyonu ağırlıkları.
+# Her üst katmanın 1 birimlik (12s/24s) iyileşmesi, tüm alt katmanların toplam worst-case değerini
+# kesin olarak aşar (int64 taşma sınırının çok altında: < 1e12 << 9e18).
+# Katman sırası:
+#   1a) Sürücü zorunlu mesai açığı  > 1b) Sağlık personeli zorunlu mesai açığı
+#   2)  Fazla mesai istemeyen personele fazla mesai yazılmaması
+#   3)  Fazla mesai isteyenler arası adil dağıtım + sağlıkçı sürücüde 24s > 12s ve sürücü önceliği
+#   4)  Personel tercihleri (nöbet istemiyor / nöbet istiyor)
+#   5)  Aylık adalet (resmi tatil, hafta sonu, Cts/Paz, gündüz/gece, 3 seri, gün aşırı)
+W_DRIVER_DEFICIT_HR = 50_000_000     # 12s = 600M, 24s = 1.2B
+W_DRIVER_DEFICIT_QUAD = 100_000      # Maks 14 blok toplamı ~10.5M << 600M
+W_HEALTH_DEFICIT_HR = 10_000_000     # 24s = 240M >> sürücü OT (2.4M) ve istemeyen OT (24M)
+W_HEALTH_DEFICIT_QUAD = 50_000       # Maks 14 blok toplamı ~5.25M << 240M
+W_OT_NON_WANTING_HR = 1_000_000      # 12s = 12M, 24s = 24M >> isteyen OT (2.4M)
+W_OT_NON_WANTING_QUAD = 20_000       # Maks 14 blok toplamı ~2.1M << 12M
+W_OT_WANTING_HR = 100_000            # 12s = 1.2M, 24s = 2.4M
+W_OT_WANTING_QUAD = 5_000            # Maks 14 blok toplamı ~525K << 1.2M
+W_HEALTH_DRIVER_24 = 50_000          # Sürücü yetkili sağlıkçı 24s sürücü (24s > 12s, sürücü OT > sağlıkçı OT)
+W_HEALTH_DRIVER_12 = 150_000         # Sürücü yetkili sağlıkçı 12s sürücü (24s mümkün değilse)
+W_UNWANTED_DAY = 10_000              # "Nöbet istemiyorum" gününe atama cezası
+W_WANTED_DAY_MISS = 5_000            # "Nöbet tutmak istiyorum" gününü kaçırma cezası
+W_HOLIDAY_QUAD = 400                 # Resmi tatil adaleti (dışbükey)
+W_WEEKEND_QUAD = 300                 # Hafta sonu toplam adaleti (dışbükey)
+W_SAT_SUN_QUAD = 120                 # Cumartesi ve Pazar ayrı ayrı adalet (dışbükey)
+W_DRIVER_DN_IMBALANCE = 250          # Sürücü gündüz/gece farkı |gündüz - gece|
+W_DRIVER_STREAK_3 = 100              # Aynı 12s vardiyada 3 gün üst üste yumuşak ceza
+W_GUN_ASIRI_UNIT = 80                # Gereksiz gün aşırı nöbetleri azaltma
+W_GUN_ASIRI_QUAD = 90                # Gün aşırı dışbükey denge
+W_NORMAL_DRIVER_24_TIE = 15          # Eşit koşullarda normal sürücülerde 12s vardiya dengesini koruma
 
 
 @dataclass
@@ -314,13 +323,25 @@ def _build_and_solve_core(
                         if end_idx > 0:
                             model.Add(sum(works[(pid, i)] for i in range(0, end_idx)) >= 1)
 
-            # Ay içi tüm (max_gap + 1) uzunluklu normal pencereler
+            # Ay içi tüm (max_gap + 1) uzunluklu normal pencereler (09:00 bitiş -> 09:00 başlangıç = M*24 saat)
             window_size = max_gap + 1
             for start_idx in range(0, num_days - window_size + 1):
                 win_dates = days[start_idx:start_idx + window_size]
                 if any(wd in lc.gap_exempt_days for wd in win_dates):
                     continue
                 model.Add(sum(works[(pid, i)] for i in range(start_idx, start_idx + window_size)) >= 1)
+
+            # Gerçek vardiya bitiş saati hassasiyeti: sağlık personeli gündüz (09:00-21:00) tuttuysa
+            # 21:00'de biter; M+1 gün sonraki 09:00'a kadar geçen süre M*24+12 > M*24 saat olur.
+            # Bu nedenle gündüz vardiyası sonrası en geç M gün içinde yeni nöbet başlamalıdır.
+            if pid in driver_pool:
+                for d_idx in range(0, num_days - max_gap):
+                    win_dates = days[d_idx + 1:d_idx + max_gap + 1]
+                    if any(wd in lc.gap_exempt_days for wd in win_dates):
+                        continue
+                    model.Add(
+                        sum(works[(pid, i)] for i in range(d_idx + 1, d_idx + max_gap + 1)) >= x_dg[(pid, d_idx)]
+                    )
 
     # H8: Sürücü 1-15 ve 16-son zorunlu dönem nöbet hedefleri (yalnızca `surucu` kadrosu)
     if not relax_driver_minimums:
@@ -363,15 +384,14 @@ def _build_and_solve_core(
         model.Add(hours_var + deficit_var - overtime_var == target_h)
 
         # Tier 1: Zorunlu mesai tamamlama (sürücü zorunlu mesaisi > sağlık zorunlu mesaisi > sürücü fazla mesaisi)
-        if tur == "surucu":
-            obj_terms.append(deficit_var * W_DRIVER_DEFICIT_HR)
-        else:
-            obj_terms.append(deficit_var * W_HEALTH_DEFICIT_HR)
-
-        # Eksik mesai oluşmak zorundaysa (fazla personel), eksikliği kişiler arasında eşit dağıt
         def_blocks = model.NewIntVar(0, (target_h // 12) + 1, f"def_blk_{pid}")
         model.Add(def_blocks * 12 >= deficit_var)
-        _add_convex_cost(model, def_blocks, min(10, (target_h // 12) + 1), W_DEFICIT_QUAD_UNIT, f"defq_{pid}", obj_terms)
+        if tur == "surucu":
+            obj_terms.append(deficit_var * W_DRIVER_DEFICIT_HR)
+            _add_convex_cost(model, def_blocks, min(14, (target_h // 12) + 1), W_DRIVER_DEFICIT_QUAD, f"defq_{pid}", obj_terms)
+        else:
+            obj_terms.append(deficit_var * W_HEALTH_DEFICIT_HR)
+            _add_convex_cost(model, def_blocks, min(14, (target_h // 12) + 1), W_HEALTH_DEFICIT_QUAD, f"defq_{pid}", obj_terms)
 
         # Tier 2 & 3: Fazla mesai (istemeyenler korunur, isteyenler arasında adil dağıtılır)
         ot_blocks = model.NewIntVar(0, (max_possible_h // 12) + 1, f"ot_blk_{pid}")
@@ -461,10 +481,10 @@ def _build_and_solve_core(
     solver.parameters.max_time_in_seconds = max(0.0001, float(time_limit_seconds))
     solver.parameters.num_search_workers = min(4, max(1, os.cpu_count() or 2))
     solver.parameters.random_seed = 42
-    # Yüksek öncelikli tüm katmanlar (mesai, fazla mesai, tercihler) tam optimumda kalırken
-    # eşdeğer simetrik permütasyonlarda gereksiz bekleme yapılmasını önler.
-    solver.parameters.relative_gap_limit = 0.005
-    solver.parameters.absolute_gap_limit = 500.0
+    # Göreli boşluk kapatılır; yalnızca en alt katman eşitlik bozucusundan küçük mutlak boşluk kullanılır,
+    # böylece üst öncelik katmanları (mesai, fazla mesai, tercihler) hiçbir zaman feda edilmez.
+    solver.parameters.relative_gap_limit = 0.0
+    solver.parameters.absolute_gap_limit = 50.0
 
     raw_status = solver.Solve(model)
     elapsed_ms = (time.perf_counter() - t0) * 1000.0

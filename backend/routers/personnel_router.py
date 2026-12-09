@@ -18,8 +18,8 @@ async def seed_demo(istasyon_id: str = Depends(current_station)):
     if count > 0:
         return {"seeded": False, "existing": count}
     inserted = []
-    for idx, p in enumerate(DEMO_PERSONNEL):
-        obj = Personnel(istasyon_id=istasyon_id, renk=default_color_for_index(idx), **p)
+    for p in DEMO_PERSONNEL:
+        obj = Personnel(istasyon_id=istasyon_id, renk="", **p)
         await deps.db.personnel.insert_one(obj.model_dump())
         inserted.append(obj.id)
     return {"seeded": True, "count": len(inserted), "ids": inserted}
@@ -37,11 +37,15 @@ async def create_personnel(data: PersonnelCreate, istasyon_id: str = Depends(cur
     payload = data.model_dump()
     # Kişisel 12/24s sürücü tercihi kaldırıldı
     payload["surucu_tercihi"] = "yok"
-    if not normalize_hex_color(payload.get("renk")):
-        existing_count = await deps.db.personnel.count_documents({"istasyon_id": istasyon_id})
-        payload["renk"] = default_color_for_index(existing_count)
+    # Otomatik renk ATANMAZ; yalnızca kullanıcı geçerli HEX renk seçtiyse kaydedilir
+    raw_color = (payload.get("renk") or "").strip()
+    if raw_color:
+        norm = normalize_hex_color(raw_color)
+        if not norm:
+            raise HTTPException(400, "Geçersiz renk formatı (#RRGGBB bekleniyor)")
+        payload["renk"] = norm
     else:
-        payload["renk"] = normalize_hex_color(payload["renk"])
+        payload["renk"] = ""
     obj = Personnel(istasyon_id=istasyon_id, **payload)
     await deps.db.personnel.insert_one(obj.model_dump())
     return obj

@@ -119,7 +119,9 @@ export default function Settings() {
         <CardContent className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
             <div>
-              <Label htmlFor="saglikci-max-gap">24s nöbet sonrası maksimum dinlenme süresi (gün)</Label>
+              <Label htmlFor="saglikci-max-gap">
+                24s nöbet sonrası maksimum dinlenme süresi (gün) — <span className="font-mono text-primary">{Number(schedulerGap || 0) * 24} saat</span>
+              </Label>
               <Input
                 id="saglikci-max-gap"
                 type="number"

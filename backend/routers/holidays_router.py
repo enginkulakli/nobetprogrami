@@ -29,7 +29,15 @@ async def add_holiday(
     if not ad:
         raise HTTPException(400, "Tatil adı gerekli")
     await deps.db.holidays.delete_many({"istasyon_id": istasyon_id, "tarih": data.tarih})
-    obj = Holiday(istasyon_id=istasyon_id, tarih=data.tarih, ad=ad, kaynak="ozel")
+    saat = 4 if data.yarim_gun else 8
+    obj = Holiday(
+        istasyon_id=istasyon_id,
+        tarih=data.tarih,
+        ad=ad,
+        kaynak="ozel",
+        yarim_gun=bool(data.yarim_gun),
+        saat=saat,
+    )
     await deps.db.holidays.insert_one(obj.model_dump())
     return obj
 

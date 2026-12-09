@@ -222,12 +222,16 @@ def _check_max_gap_violations(
     month_end: date,
     saglikci_max_gap: int,
 ) -> List[Tuple[date, str]]:
-    """Sağlık personeli için maksimum dinlenme süresi ihlallerini (yıllık izin hariç) bulur."""
+    """Sağlık personeli için maksimum dinlenme süresi ihlallerini gerçek vardiya bitiş/başlangıç
+    saatleri (`s_cur - e_prev <= saglikci_max_gap * 24`) üzerinden (yıllık izin hariç) denetler.
+    """
     if not is_health_role(person):
         return []
-    work_dates = sorted({d for (d, _sl, _t, _s, _e, _c) in shifts})
-    if not work_dates:
-        # Ay içinde hiç nöbeti yoksa ve kesintisiz (M+1) normal gün varsa ihlal
+    max_rest_hours = max(1, int(saglikci_max_gap)) * 24
+    name = person.get("ad_soyad", pid)
+
+    ordered = sorted(shifts, key=lambda item: (item[3], item[4]))
+    if not ordered:
         normal_run = 0
         cur = month_start
         while cur <= month_end:
@@ -236,48 +240,53 @@ def _check_max_gap_violations(
             else:
                 normal_run += 1
                 if normal_run > saglikci_max_gap:
-                    return [(cur, f"{person.get('ad_soyad', pid)}: Maksimum dinlenme süresi ({saglikci_max_gap} gün) aşıldı — ay içinde hiç nöbet atanmamış")]
+                    return [(cur, f"{name}: Maksimum dinlenme süresi ({saglikci_max_gap} gün / {max_rest_hours} saat) aşıldı — ay içinde hiç nöbet atanmamış")]
             cur += timedelta(days=1)
         return []
 
     violations: List[Tuple[date, str]] = []
-    name = person.get("ad_soyad", pid)
 
-    # Ardışık iki nöbet arasındaki tam boş günler (yıllık izin / izin öncesi 3 gün hariç)
-    for prev_d, cur_d in zip(work_dates, work_dates[1:]):
+    # Ardışık iki nöbet arasındaki GERÇEK dinlenme saati: sonraki başlangıç - önceki bitiş
+    for (prev_d, _sl1, _t1, _s1, e1, _c1), (cur_d, _sl2, _t2, s2, _e2, _c2) in zip(ordered, ordered[1:]):
         if cur_d < month_start or prev_d > month_end:
             continue
-        gap_days = [prev_d + timedelta(days=k) for k in range(1, (cur_d - prev_d).days)]
-        if any(gd in gap_exempt_days for gd in gap_days):
+        span_days = [prev_d + timedelta(days=k) for k in range(1, max(1, (cur_d - prev_d).days))]
+        if any(gd in gap_exempt_days for gd in span_days):
             continue
-        if len(gap_days) > saglikci_max_gap:
+        rest_hours = s2 - e1
+        if rest_hours > max_rest_hours:
+            rest_days_str = f"{rest_hours / 24:.1f}".rstrip("0").rstrip(".")
             violations.append((
                 cur_d,
-                f"{name}: {prev_d.isoformat()} ile {cur_d.isoformat()} arasında {len(gap_days)} tam gün boşluk var "
-                f"(maksimum izin verilen: {saglikci_max_gap} gün)",
+                f"{name}: {prev_d.isoformat()} nöbeti bitişinden {cur_d.isoformat()} başlangıcına kadar {rest_hours} saat "
+                f"({rest_days_str} gün) dinlenme var (maksimum izin verilen: {max_rest_hours} saat / {saglikci_max_gap} gün)",
             ))
 
-    # Ay başında ilk nöbete kadar geçen normal günler (carryover yoksa)
-    first_in_month = next((d for d in work_dates if month_start <= d <= month_end), None)
-    has_carryover = any(d < month_start for d in work_dates)
-    if first_in_month and not has_carryover:
-        leading_days = [month_start + timedelta(days=k) for k in range((first_in_month - month_start).days)]
-        if not any(ld in gap_exempt_days for ld in leading_days) and len(leading_days) > saglikci_max_gap:
+    # Ay başında ilk nöbete kadar geçen süre (carryover yoksa; ayın 1'i 09:00 baz alınır)
+    month_shifts = [s for s in ordered if month_start <= s[0] <= month_end]
+    has_carryover = any(s[0] < month_start for s in ordered)
+    if month_shifts and not has_carryover:
+        first_d, _sl, _t, first_s, _first_e, _c = month_shifts[0]
+        leading_days = [month_start + timedelta(days=k) for k in range((first_d - month_start).days)]
+        leading_hours = first_s - (month_start.toordinal() * 24 + 9)
+        if not any(ld in gap_exempt_days for ld in leading_days) and leading_hours > max_rest_hours:
             violations.append((
-                first_in_month,
-                f"{name}: Ay başından {first_in_month.isoformat()} tarihine kadar {len(leading_days)} tam gün boşluk var "
-                f"(maksimum izin verilen: {saglikci_max_gap} gün)",
+                first_d,
+                f"{name}: Ay başından {first_d.isoformat()} başlangıcına kadar {leading_hours} saat boşluk var "
+                f"(maksimum izin verilen: {max_rest_hours} saat / {saglikci_max_gap} gün)",
             ))
 
-    # Ay sonunda son nöbetten ay sonuna kadar geçen normal günler
-    last_in_month = max((d for d in work_dates if month_start <= d <= month_end), default=None)
-    if last_in_month:
-        trailing_days = [last_in_month + timedelta(days=k) for k in range(1, (month_end - last_in_month).days + 1)]
-        if not any(td in gap_exempt_days for td in trailing_days) and len(trailing_days) > saglikci_max_gap:
+    # Ay sonunda son nöbet bitişinden ay bitimine (ertesi ayın 1'i 09:00) kadar geçen süre
+    if month_shifts:
+        last_d, _sl, _t, _last_s, last_e, _c = month_shifts[-1]
+        trailing_days = [last_d + timedelta(days=k) for k in range(1, (month_end - last_d).days + 1)]
+        month_close_h = (month_end + timedelta(days=1)).toordinal() * 24 + 9
+        trailing_hours = month_close_h - last_e
+        if not any(td in gap_exempt_days for td in trailing_days) and trailing_hours > max_rest_hours:
             violations.append((
                 month_end,
-                f"{name}: {last_in_month.isoformat()} tarihinden ay sonuna kadar {len(trailing_days)} tam gün boşluk var "
-                f"(maksimum izin verilen: {saglikci_max_gap} gün)",
+                f"{name}: {last_d.isoformat()} nöbeti bitişinden ay sonuna kadar {trailing_hours} saat boşluk var "
+                f"(maksimum izin verilen: {max_rest_hours} saat / {saglikci_max_gap} gün)",
             ))
 
     return violations

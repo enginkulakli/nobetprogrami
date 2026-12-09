@@ -1,7 +1,8 @@
-"""Türkiye resmi tatilleri (tam gün, 2024–2035 kapsamı)."""
+"""Türkiye resmi tatilleri (tam gün = 8 saat ve yarım gün arefeler = 4 saat, 2024–2035)."""
+from datetime import date, timedelta
 from typing import Dict, List
 
-FIXED = [
+FIXED_FULL = [
     ("01-01", "Yılbaşı"),
     ("04-23", "Ulusal Egemenlik ve Çocuk Bayramı"),
     ("05-01", "Emek ve Dayanışma Günü"),
@@ -11,7 +12,13 @@ FIXED = [
     ("10-29", "Cumhuriyet Bayramı"),
 ]
 
-# Diyanet takvimine göre Ramazan (3 gün) ve Kurban (4 gün) Bayramı tarihleri
+# 2429 sayılı Kanun gereği yarım gün (13:00 sonrası = 4 saat) resmi tatil
+FIXED_HALF = [
+    ("10-28", "Cumhuriyet Bayramı Arefesi (Yarım Gün)"),
+]
+
+# Diyanet takvimine göre Ramazan (3 gün) ve Kurban (4 gün) Bayramı tarihleri.
+# Her bayramın 1. gününden bir gün öncesi otomatik olarak yarım gün (4 saat) Arefe eklenir.
 RELIGIOUS: Dict[int, List[tuple]] = {
     2024: [
         ("04-10", "Ramazan Bayramı 1. Gün"), ("04-11", "Ramazan Bayramı 2. Gün"), ("04-12", "Ramazan Bayramı 3. Gün"),
@@ -66,6 +73,39 @@ RELIGIOUS: Dict[int, List[tuple]] = {
 
 
 def official_holidays(yil: int) -> List[dict]:
-    out = [{"tarih": f"{yil}-{md}", "ad": ad, "kaynak": "resmi"} for md, ad in FIXED]
-    out += [{"tarih": f"{yil}-{md}", "ad": ad, "kaynak": "resmi"} for md, ad in RELIGIOUS.get(yil, [])]
-    return sorted(out, key=lambda h: h["tarih"])
+    by_date: Dict[str, dict] = {}
+
+    for md, ad in FIXED_HALF:
+        t = f"{yil}-{md}"
+        by_date[t] = {"tarih": t, "ad": ad, "kaynak": "resmi", "yarim_gun": True, "saat": 4}
+
+    for md, ad in FIXED_FULL:
+        t = f"{yil}-{md}"
+        by_date[t] = {"tarih": t, "ad": ad, "kaynak": "resmi", "yarim_gun": False, "saat": 8}
+
+    for md, ad in RELIGIOUS.get(yil, []):
+        t = f"{yil}-{md}"
+        by_date[t] = {"tarih": t, "ad": ad, "kaynak": "resmi", "yarim_gun": False, "saat": 8}
+        if "1. Gün" in ad:
+            arefe = date.fromisoformat(t) - timedelta(days=1)
+            if arefe.year == yil:
+                a_iso = arefe.isoformat()
+                arefe_ad = ad.replace("1. Gün", "Arefesi (Yarım Gün)")
+                # Tam gün resmi tatille çakışıyorsa tam gün korunur (mükerrer düşüm olmaz)
+                if a_iso not in by_date or by_date[a_iso]["saat"] < 8:
+                    by_date[a_iso] = {"tarih": a_iso, "ad": arefe_ad, "kaynak": "resmi", "yarim_gun": True, "saat": 4}
+
+    # Yılbaşına (1 Ocak) denk gelen ertesi yılın dini bayram arefesi (31 Aralık)
+    for md, ad in RELIGIOUS.get(yil + 1, []):
+        if "1. Gün" in ad and md == "01-01":
+            a_iso = f"{yil}-12-31"
+            if a_iso not in by_date:
+                by_date[a_iso] = {
+                    "tarih": a_iso,
+                    "ad": ad.replace("1. Gün", "Arefesi (Yarım Gün)"),
+                    "kaynak": "resmi",
+                    "yarim_gun": True,
+                    "saat": 4,
+                }
+
+    return sorted(by_date.values(), key=lambda h: h["tarih"])

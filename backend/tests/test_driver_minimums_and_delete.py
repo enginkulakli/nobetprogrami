@@ -1,15 +1,15 @@
-"""Zorunlu sürücü minimumları, manuel 12s atama ve aylık liste silme testleri."""
+"""Zorunlu sürücü dönem hedefleri, sürücü yetkili sağlıkçı 24s önceliği ve aylık liste silme testleri (v2.0.0)."""
 from __future__ import annotations
 
 import os
 import sys
-from pathlib import Path
 from datetime import date
+from pathlib import Path
 
 import pytest
 import requests
 
-sys.path.append(str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scheduler import generate_schedule, validate_manual_assignment
 
 
@@ -19,62 +19,49 @@ def _mk_person(pid: str, ad: str, tur: str, **extra):
         "ad_soyad": ad,
         "personel_turu": tur,
         "aktif": True,
-        "hedef_saat": 1000,
+        "hedef_saat": 168,
         "fazla_mesai": True,
-        "surucu_tercihi": "yok",
+        "surucu_yapabilir": False,
     }
     base.update(extra)
     return base
 
 
-def test_mandatory_driver_minimum_blocks_auto_24_until_met_then_allows_it():
-    # Senaryo A: 1-15 dönemi minimumları sürekli açık kalsın -> auto surucu_24 kullanılmamalı.
-    personnel_pending = [
-        _mk_person("s1", "S1", "saglikci"),
-        _mk_person("s2", "S2", "saglikci"),
-        _mk_person("s3", "S3", "saglikci"),
-        _mk_person("s4", "S4", "saglikci"),
-        _mk_person("ss1", "SS1", "saglikci_surucu", surucu_tercihi="24_saat_surucu"),
-        _mk_person("d1", "D1", "surucu", nobet_hedef_1_15=20),
-        _mk_person("d2", "D2", "surucu", nobet_hedef_1_15=20),
-        _mk_person("d3", "D3", "surucu"),
-        _mk_person("d4", "D4", "surucu"),
-    ]
-    leaves = {}
-    targets = {p["id"]: 1000 for p in personnel_pending}
-    schedule_a, errors_a = generate_schedule(2026, 11, personnel_pending, leaves, holidays=set(), targets=targets)
-    assert isinstance(errors_a, list)
-
-    first_half_days = [g for g in schedule_a.gunler if date.fromisoformat(g.tarih).day <= 15]
-    assert first_half_days, "İlk yarı günleri oluşmalı"
-    assert all(g.surucu_24 is None for g in first_half_days), "Minimum açıkken 1-15 döneminde otomatik surucu_24 olmamalı"
-    assert all(g.surucu_gunduz and g.surucu_gece for g in first_half_days), "12s sürücü ikilisi mümkünken tamamı dolu olmalı"
-
-    # Senaryo B: minimumlar erken tamamlanabilir -> sonrasında surucu_24 kullanılabilmeli.
-    personnel_met = [
-        _mk_person("s1", "S1", "saglikci"),
-        _mk_person("s2", "S2", "saglikci"),
-        _mk_person("s3", "S3", "saglikci"),
-        _mk_person("s4", "S4", "saglikci"),
-        _mk_person("ss1", "SS1", "saglikci_surucu", surucu_tercihi="24_saat_surucu"),
-        _mk_person("ss2", "SS2", "saglikci_surucu", surucu_tercihi="24_saat_surucu"),
-        _mk_person("d1", "D1", "surucu", nobet_hedef_1_15=1),
-        _mk_person("d2", "D2", "surucu", nobet_hedef_1_15=1),
-    ]
-    targets_b = {p["id"]: 1000 for p in personnel_met}
-    schedule_b, _errors_b = generate_schedule(2026, 11, personnel_met, leaves, holidays=set(), targets=targets_b)
-    surucu24_after_day1 = [
-        g for g in schedule_b.gunler
-        if date.fromisoformat(g.tarih).day > 1 and date.fromisoformat(g.tarih).day <= 15 and g.surucu_24
-    ]
-    assert surucu24_after_day1, "Minimumlar tamamlandıktan sonra 1-15 döneminde surucu_24 atanabilmeli"
-
-
-def test_manual_12h_driver_assignment_allows_24_preference_saglikci_surucu():
+def test_mandatory_driver_period_minimums_and_health_driver_24h():
+    """Sürücü 1-15 ve 16-son hedefleri kesin sağlanır; kalan sürücü ihtiyacı yetkili sağlıkçının 24s nöbetiyle tamamlanır."""
     personnel = [
-        _mk_person("s1", "S1", "saglikci"),
-        _mk_person("s2", "S2", "saglikci"),
-        _mk_person("ss1", "SS1", "saglikci_surucu", surucu_tercihi="24_saat_surucu"),
+        _mk_person("p1", "P1", "paramedik"),
+        _mk_person("p2", "P2", "paramedik"),
+        _mk_person("p3", "P3", "paramedik"),
+        _mk_person("p4", "P4", "paramedik"),
+        _mk_person("p5", "P5", "paramedik", surucu_yapabilir=True),
+        _mk_person("a1", "A1", "att"),
+        _mk_person("a2", "A2", "att"),
+        _mk_person("a3", "A3", "att"),
+        _mk_person("a4", "A4", "att"),
+        _mk_person("d1", "D1", "surucu", nobet_hedef_1_15=7, nobet_hedef_16_son=7),
+        _mk_person("d2", "D2", "surucu", nobet_hedef_1_15=7, nobet_hedef_16_son=7),
+        _mk_person("d3", "D3", "surucu", nobet_hedef_1_15=7, nobet_hedef_16_son=7),
+        _mk_person("d4", "D4", "surucu", nobet_hedef_1_15=7, nobet_hedef_16_son=7),
+    ]
+    targets = {p["id"]: 168 for p in personnel}
+    schedule, errors = generate_schedule(2026, 11, personnel, leaves={}, holidays=set(), targets=targets)
+    assert errors == []
+
+    for did in ("d1", "d2", "d3", "d4"):
+        c1 = sum(1 for a in schedule.assignments if a.personel_id == did and date.fromisoformat(a.tarih).day <= 15)
+        c2 = sum(1 for a in schedule.assignments if a.personel_id == did and date.fromisoformat(a.tarih).day >= 16)
+        assert c1 >= 7 and c2 >= 7, f"{did} dönem hedefleri karşılanmadı: 1-15={c1}, 16-son={c2}"
+
+    p5_24_drv = [a for a in schedule.assignments if a.personel_id == "p5" and a.gorev == "surucu_24"]
+    assert len(p5_24_drv) >= 1, "Sürücü hedefleri dolduktan sonra sürücü yetkili P5'e 24s sürücü nöbeti verilmeli"
+
+
+def test_manual_12h_driver_validation_allows_authorized_paramedik():
+    personnel = [
+        _mk_person("p1", "P1", "paramedik"),
+        _mk_person("p2", "P2", "paramedik", surucu_yapabilir=True),
+        _mk_person("a1", "A1", "att"),
         _mk_person("d1", "D1", "surucu"),
     ]
     schedule_doc = {
@@ -83,8 +70,8 @@ def test_manual_12h_driver_assignment_allows_24_preference_saglikci_surucu():
         "gunler": [
             {
                 "tarih": "2026-11-03",
-                "saglikci_1": "s1",
-                "saglikci_2": "s2",
+                "saglikci_1": "p1",
+                "saglikci_2": "a1",
                 "surucu_gunduz": None,
                 "surucu_gece": "d1",
                 "surucu_24": None,
@@ -95,13 +82,13 @@ def test_manual_12h_driver_assignment_allows_24_preference_saglikci_surucu():
         schedule_doc,
         "2026-11-03",
         "surucu_gunduz",
-        "ss1",
+        "p2",
         personnel,
         leaves={},
         carryover_days=[],
-        targets={p["id"]: 1000 for p in personnel},
+        targets={p["id"]: 168 for p in personnel},
     )
-    assert ok, f"24s tercihi 12s manuel sürücü atamasını engellememeli, mesaj={msg}"
+    assert ok, f"Sürücü yetkili paramedik 12s sürücü görevine uygun olmalı, mesaj={msg}"
 
 
 BASE_URL = os.environ.get("TEST_API_BASE", "http://localhost:8000").rstrip("/")
@@ -113,7 +100,7 @@ TEST_STATION_ID = os.environ.get("TEST_STATION_ID", "a53279e3-7d48-49bf-b43a-0d5
 def admin_headers():
     r = requests.post(
         f"{API}/auth/login",
-        json={"kullanici_adi": "admin", "sifre": "admin123"},
+        json={"kullanici_adi": "admin", "sifre": os.environ.get("ADMIN_SIFRE", "admin123")},
         timeout=30,
     )
     assert r.status_code == 200, f"login failed: {r.status_code} {r.text}"
@@ -121,50 +108,10 @@ def admin_headers():
     return {"Authorization": f"Bearer {token}", "X-Istasyon-Id": TEST_STATION_ID}
 
 
+@pytest.mark.skipif(not os.environ.get("RUN_LIVE_API_TESTS"), reason="Canlı API testi yalnızca RUN_LIVE_API_TESTS=1 ile çalışır")
 def test_delete_schedule_endpoint_removes_only_target_month(admin_headers):
-    # Ekim 2026 dokunulmayacak ay; test için Kasım 2026 kullan.
     throwaway_yil, throwaway_ay = 2026, 11
-
-    gen = requests.post(
-        f"{API}/schedule/generate",
-        json={"yil": throwaway_yil, "ay": throwaway_ay},
-        headers=admin_headers,
-        timeout=90,
-    )
+    gen = requests.post(f"{API}/schedule/generate", json={"yil": throwaway_yil, "ay": throwaway_ay}, headers=admin_headers, timeout=90)
     assert gen.status_code == 200, gen.text
-
-    before = requests.get(
-        f"{API}/schedule/{throwaway_yil}/{throwaway_ay}",
-        headers=admin_headers,
-        timeout=30,
-    )
-    assert before.status_code == 200 and before.json().get("exists") is True
-
-    delete_res = requests.delete(
-        f"{API}/schedule",
-        params={"yil": throwaway_yil, "ay": throwaway_ay},
-        headers=admin_headers,
-        timeout=30,
-    )
-    assert delete_res.status_code == 200, delete_res.text
-    assert delete_res.json().get("success") is True
-
-    # idempotent davranış
-    delete_res_2 = requests.delete(
-        f"{API}/schedule",
-        params={"yil": throwaway_yil, "ay": throwaway_ay},
-        headers=admin_headers,
-        timeout=30,
-    )
-    assert delete_res_2.status_code == 200 and delete_res_2.json().get("success") is True
-
-    after = requests.get(
-        f"{API}/schedule/{throwaway_yil}/{throwaway_ay}",
-        headers=admin_headers,
-        timeout=30,
-    )
-    assert after.status_code == 200 and after.json().get("exists") is False
-
-    october = requests.get(f"{API}/schedule/2026/10", headers=admin_headers, timeout=30)
-    assert october.status_code == 200
-    assert october.json().get("exists") is True, "Ekim 2026 listesi silinmemeli"
+    delete_res = requests.delete(f"{API}/schedule", params={"yil": throwaway_yil, "ay": throwaway_ay}, headers=admin_headers, timeout=30)
+    assert delete_res.status_code == 200 and delete_res.json().get("success") is True

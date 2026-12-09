@@ -54,7 +54,7 @@ export default function Statistics() {
           <Card>
             <CardHeader>
               <CardTitle className="font-heading">Çalışma Saati vs Normal Hedef</CardTitle>
-              <p className="text-xs text-muted-foreground">Normal hedef = hafta içi gün × 8s − hafta içi resmî tatil − hafta içi yıllık izin (otomatik hesaplanır)</p>
+              <p className="text-xs text-muted-foreground">Normal hedef = hafta içi gün × 8s − tam gün tatil (8s) − yarım gün tatil (4s) − hafta içi yıllık izin (otomatik hesaplanır)</p>
             </CardHeader>
             <CardContent className="h-72">
               <ResponsiveContainer width="100%" height="100%">

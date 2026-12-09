@@ -18,8 +18,6 @@ import { Trash2, Pencil, UserPlus, Clock, Check } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
 
-const colorForIndex = (index) => PRESET_PERSONNEL_COLORS[index % PRESET_PERSONNEL_COLORS.length];
-
 const emptyForm = {
   ad_soyad: "",
   personel_turu: "paramedik",
@@ -28,7 +26,7 @@ const emptyForm = {
   aciklama: "",
   fazla_mesai: false,
   surucu_yapabilir: false,
-  renk: "#2563EB",
+  renk: "",
 };
 
 export default function Personnel() {
@@ -44,7 +42,7 @@ export default function Personnel() {
   useEffect(() => { load(); }, []);
 
   const openNew = () => {
-    setForm({ ...emptyForm, renk: colorForIndex(list.length) });
+    setForm({ ...emptyForm, renk: "" });
     setEditingId(null);
     setOpen(true);
   };
@@ -58,7 +56,7 @@ export default function Personnel() {
       aciklama: p.aciklama || "",
       fazla_mesai: !!p.fazla_mesai,
       surucu_yapabilir: !!p.surucu_yapabilir,
-      renk: p.renk || "#2563EB",
+      renk: p.renk || "",
     });
     setEditingId(p.id);
     setOpen(true);
@@ -180,18 +178,25 @@ export default function Personnel() {
                   <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-8">Henüz personel yok</TableCell></TableRow>
                 )}
                 {list.map((p) => {
-                  const bg = p.renk || "#E2E8F0";
-                  const fg = getContrastTextColor(bg);
+                  const hasColor = !!(p.renk && p.renk.trim());
+                  const bg = hasColor ? p.renk : undefined;
+                  const fg = hasColor ? getContrastTextColor(bg) : undefined;
                   return (
                     <TableRow key={p.id} data-testid={`personnel-row-${p.id}`}>
                       <TableCell className="font-medium">
-                        <span
-                          className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md text-xs font-semibold shadow-sm"
-                          style={{ backgroundColor: bg, color: fg }}
-                          data-testid={`personnel-color-pill-${p.id}`}
-                        >
-                          {p.ad_soyad}
-                        </span>
+                        {hasColor ? (
+                          <span
+                            className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md text-xs font-semibold shadow-sm"
+                            style={{ backgroundColor: bg, color: fg }}
+                            data-testid={`personnel-color-pill-${p.id}`}
+                          >
+                            {p.ad_soyad}
+                          </span>
+                        ) : (
+                          <span className="text-sm font-medium text-foreground" data-testid={`personnel-uncolored-${p.id}`}>
+                            {p.ad_soyad}
+                          </span>
+                        )}
                       </TableCell>
                       <TableCell>
                         <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-secondary text-secondary-foreground text-xs font-semibold">
@@ -268,7 +273,7 @@ export default function Personnel() {
                     );
                   })}
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
                   <Input
                     type="color"
                     value={form.renk || "#2563EB"}
@@ -276,16 +281,31 @@ export default function Personnel() {
                     className="h-9 w-16 p-1 cursor-pointer"
                     data-testid="input-personnel-color"
                   />
-                  <span
-                    className="inline-flex items-center px-3 py-1.5 rounded-md text-xs font-semibold shadow-sm border border-black/10"
-                    style={{
-                      backgroundColor: form.renk || "#2563EB",
-                      color: getContrastTextColor(form.renk || "#2563EB"),
-                    }}
-                    data-testid="color-preview-pill"
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={!form.renk ? "secondary" : "outline"}
+                    onClick={() => setForm({ ...form, renk: "" })}
+                    data-testid="clear-personnel-color-btn"
                   >
-                    {form.ad_soyad.trim() || "Önizleme Personel"}
-                  </span>
+                    Renksiz (Rengi Kaldır)
+                  </Button>
+                  {form.renk ? (
+                    <span
+                      className="inline-flex items-center px-3 py-1.5 rounded-md text-xs font-semibold shadow-sm border border-black/10"
+                      style={{
+                        backgroundColor: form.renk,
+                        color: getContrastTextColor(form.renk),
+                      }}
+                      data-testid="color-preview-pill"
+                    >
+                      {form.ad_soyad.trim() || "Önizleme Personel"}
+                    </span>
+                  ) : (
+                    <span className="text-xs text-muted-foreground italic" data-testid="color-preview-none">
+                      Renk atanmamış (renksiz gösterilir)
+                    </span>
+                  )}
                 </div>
               </div>
             </div>

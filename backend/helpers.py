@@ -27,11 +27,9 @@ MONTHS_TR = [
 
 
 def ensure_person_display_color(person: dict, index: int = 0) -> dict:
-    """Okuma sırasında DB yazmadan geçerli bir varsayılan renk garantiler."""
+    """Personellere otomatik renk ATANMAZ. Yalnızca kullanıcının kaydettiği geçerli HEX rengi korur."""
     color = normalize_hex_color(person.get("renk"))
-    if not color:
-        person = {**person, "renk": default_color_for_index(index)}
-    return person
+    return {**person, "renk": color or ""}
 
 
 async def get_active_personnel_list(istasyon_id: str) -> List[dict]:
@@ -68,6 +66,8 @@ async def get_holidays(yil: int, istasyon_id: Optional[str] = None) -> List[dict
             "kaynak": "ozel",
             "id": c["id"],
             "istasyon_id": c.get("istasyon_id"),
+            "yarim_gun": bool(c.get("yarim_gun", False)),
+            "saat": 4 if c.get("yarim_gun") else int(c.get("saat", 8)),
         }
         for c in custom
     ]
@@ -81,8 +81,12 @@ async def build_targets(
     leaves: dict,
     istasyon_id: Optional[str] = None,
 ) -> dict:
-    holidays = {h["tarih"] for h in await get_holidays(yil, istasyon_id=istasyon_id)}
-    return {p["id"]: compute_normal_target(yil, ay, p["id"], leaves, holidays) for p in personnel}
+    holidays_map: Dict[str, int] = {}
+    for h in await get_holidays(yil, istasyon_id=istasyon_id):
+        hrs = 4 if h.get("yarim_gun") else int(h.get("saat", 8))
+        # Aynı günde hem tam hem yarım gün varsa 8 saat baskındır (mükerrer düşüm yok)
+        holidays_map[h["tarih"]] = max(holidays_map.get(h["tarih"], 0), hrs)
+    return {p["id"]: compute_normal_target(yil, ay, p["id"], leaves, holidays_map) for p in personnel}
 
 
 def prev_month(yil: int, ay: int):

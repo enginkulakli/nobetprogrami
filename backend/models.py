@@ -198,6 +198,7 @@ class SchedulerSettingsUpdate(BaseModel):
 class HolidayCreate(BaseModel):
     tarih: str
     ad: str
+    yarim_gun: bool = False
 
 
 class Holiday(BaseModel):
@@ -207,6 +208,8 @@ class Holiday(BaseModel):
     tarih: str
     ad: str
     kaynak: Literal["resmi", "ozel"] = "ozel"
+    yarim_gun: bool = False
+    saat: int = 8
 
 
 class CarryoverSet(BaseModel):
