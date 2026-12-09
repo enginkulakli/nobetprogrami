@@ -1,18 +1,34 @@
-"""Authentication helpers: bcrypt hashing + JWT (Bearer) tokens."""
+"""Authentication helpers: bcrypt hashing + JWT (Bearer) tokens with token_version."""
 from __future__ import annotations
+
+import logging
 import os
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
 
 import bcrypt
 import jwt
 from fastapi import HTTPException
 
+logger = logging.getLogger(__name__)
+
 JWT_ALG = "HS256"
 TOKEN_DAYS = 7
+_KNOWN_WEAK_SECRETS = {
+    "",
+    "test-secret-key-for-development-only-change-in-production",
+    "CHANGE_ME_GENERATE_A_STRONG_SECRET_KEY",
+    "secret",
+    "dev",
+}
 
 
 def _secret() -> str:
-    return os.environ["JWT_SECRET"]
+    secret = os.environ.get("JWT_SECRET", "").strip()
+    if not secret:
+        raise RuntimeError("JWT_SECRET ortam değişkeni tanımlı değil")
+    if secret in _KNOWN_WEAK_SECRETS or len(secret) < 16:
+        logger.warning("Zayıf JWT_SECRET kullanılıyor; üretimde en az 32 karakterli güçlü bir anahtar tanımlayın.")
+    return secret
 
 
 def hash_password(password: str) -> str:
@@ -26,10 +42,12 @@ def verify_password(plain: str, hashed: str) -> bool:
         return False
 
 
-def create_token(user_id: str) -> str:
+def create_token(user_id: str, token_version: int = 0) -> str:
     payload = {
         "sub": user_id,
+        "tv": int(token_version or 0),
         "type": "access",
+        "iat": datetime.now(timezone.utc),
         "exp": datetime.now(timezone.utc) + timedelta(days=TOKEN_DAYS),
     }
     return jwt.encode(payload, _secret(), algorithm=JWT_ALG)
