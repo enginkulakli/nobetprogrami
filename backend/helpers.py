@@ -1,28 +1,48 @@
 """Shared scheduling/data helpers used across routers."""
 from __future__ import annotations
+
 from datetime import date, timedelta
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from fastapi import HTTPException
 
-from deps import db
+import deps
 from holidays import official_holidays
-from scheduler import compute_normal_target
 from models import now_iso as now_iso_helper
+from scheduler import (
+    DEFAULT_MAX_GUN_ASIRI,
+    DEFAULT_SAGLIKCI_MAX_GAP,
+    SLOT_LABELS,
+    build_assignments_from_days,
+    compute_normal_target,
+    default_color_for_index,
+    normalize_hex_color,
+)
 
 GUNLER_TR = ["Pzt", "Sal", "Çar", "Per", "Cum", "Cts", "Paz"]
-MONTHS_TR = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
-             "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"]
+MONTHS_TR = [
+    "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
+    "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık",
+]
+
+
+def ensure_person_display_color(person: dict, index: int = 0) -> dict:
+    """Okuma sırasında DB yazmadan geçerli bir varsayılan renk garantiler."""
+    color = normalize_hex_color(person.get("renk"))
+    if not color:
+        person = {**person, "renk": default_color_for_index(index)}
+    return person
 
 
 async def get_active_personnel_list(istasyon_id: str) -> List[dict]:
-    return await db.personnel.find({"istasyon_id": istasyon_id}, {"_id": 0}).to_list(1000)
+    people = await deps.db.personnel.find({"istasyon_id": istasyon_id}, {"_id": 0}).to_list(1000)
+    return [ensure_person_display_color(p, idx) for idx, p in enumerate(people)]
 
 
 async def build_leaves_map(istasyon_id: str, ignore_ids: Optional[List[str]] = None) -> dict:
     ignore = set(ignore_ids or [])
     leaves: dict = {}
-    async for d in db.leaves.find({"istasyon_id": istasyon_id}, {"_id": 0}):
+    async for d in deps.db.leaves.find({"istasyon_id": istasyon_id}, {"_id": 0}):
         if d.get("id") in ignore:
             continue
         pid = d["personel_id"]
@@ -30,15 +50,38 @@ async def build_leaves_map(istasyon_id: str, ignore_ids: Optional[List[str]] = N
     return leaves
 
 
-async def get_holidays(yil: int) -> List[dict]:
+async def get_holidays(yil: int, istasyon_id: Optional[str] = None) -> List[dict]:
+    """Resmi tatiller + istasyona özel (ve geriye dönük global) özel tatilleri döndürür."""
     out = official_holidays(yil)
-    custom = await db.holidays.find({"tarih": {"$regex": f"^{yil:04d}"}}, {"_id": 0}).to_list(1000)
-    out += [{"tarih": c["tarih"], "ad": c["ad"], "kaynak": "ozel", "id": c["id"]} for c in custom]
-    return sorted(out, key=lambda h: h["tarih"])
+    q: dict = {"tarih": {"$regex": f"^{yil:04d}"}}
+    if istasyon_id is not None:
+        q["$or"] = [
+            {"istasyon_id": istasyon_id},
+            {"istasyon_id": None},
+            {"istasyon_id": {"$exists": False}},
+        ]
+    custom = await deps.db.holidays.find(q, {"_id": 0}).to_list(1000)
+    out += [
+        {
+            "tarih": c["tarih"],
+            "ad": c["ad"],
+            "kaynak": "ozel",
+            "id": c["id"],
+            "istasyon_id": c.get("istasyon_id"),
+        }
+        for c in custom
+    ]
+    return sorted(out, key=lambda h: (h["tarih"], h["kaynak"] != "resmi"))
 
 
-async def build_targets(yil: int, ay: int, personnel: List[dict], leaves: dict) -> dict:
-    holidays = {h["tarih"] for h in await get_holidays(yil)}
+async def build_targets(
+    yil: int,
+    ay: int,
+    personnel: List[dict],
+    leaves: dict,
+    istasyon_id: Optional[str] = None,
+) -> dict:
+    holidays = {h["tarih"] for h in await get_holidays(yil, istasyon_id=istasyon_id)}
     return {p["id"]: compute_normal_target(yil, ay, p["id"], leaves, holidays) for p in personnel}
 
 
@@ -46,14 +89,25 @@ def prev_month(yil: int, ay: int):
     return (yil - 1, 12) if ay == 1 else (yil, ay - 1)
 
 
-async def get_carryover(yil: int, ay: int, istasyon_id: str) -> dict:
+async def get_carryover(yil: int, ay: int, istasyon_id: str, max_days: int = 7) -> dict:
+    """Önceki ayın son günlerini (ay geçişi dinlenme, ardışık 12s, gün aşırı ve maks aralık için) yükler."""
     py, pm = prev_month(yil, ay)
-    prev = await db.schedules.find_one({"yil": py, "ay": pm, "istasyon_id": istasyon_id}, {"_id": 0})
+    prev = await deps.db.schedules.find_one({"yil": py, "ay": pm, "istasyon_id": istasyon_id}, {"_id": 0})
     if prev and prev.get("gunler"):
-        return {"kaynak": "onceki_liste", "gunler": prev["gunler"][-3:], "onceki_yil": py, "onceki_ay": pm}
-    manual = await db.carryover.find_one({"yil": yil, "ay": ay, "istasyon_id": istasyon_id}, {"_id": 0})
+        return {
+            "kaynak": "onceki_liste",
+            "gunler": prev["gunler"][-max_days:],
+            "onceki_yil": py,
+            "onceki_ay": pm,
+        }
+    manual = await deps.db.carryover.find_one({"yil": yil, "ay": ay, "istasyon_id": istasyon_id}, {"_id": 0})
     if manual and manual.get("gunler"):
-        return {"kaynak": "manuel", "gunler": manual["gunler"], "onceki_yil": py, "onceki_ay": pm}
+        return {
+            "kaynak": "manuel",
+            "gunler": manual["gunler"],
+            "onceki_yil": py,
+            "onceki_ay": pm,
+        }
     return {"kaynak": "yok", "gunler": [], "onceki_yil": py, "onceki_ay": pm}
 
 
@@ -70,10 +124,14 @@ def _conflict_dates(errors: List[str]) -> set:
 
 
 async def find_conflicts(errors: List[str], ignored: List[str], pmap: dict, istasyon_id: str) -> List[dict]:
+    """Sorunlu günler civarındaki esnetilebilir tercihleri listeler (yıllık izin ayrı işaretlenir)."""
     dates = _conflict_dates(errors)
     if not dates:
         return []
-    docs = await db.leaves.find({"istasyon_id": istasyon_id, "tarih": {"$in": sorted(dates)}}, {"_id": 0}).to_list(1000)
+    docs = await deps.db.leaves.find(
+        {"istasyon_id": istasyon_id, "tarih": {"$in": sorted(dates)}},
+        {"_id": 0},
+    ).to_list(1000)
     out = []
     for d in docs:
         if d["id"] in ignored or d["personel_id"] not in pmap:
@@ -83,32 +141,54 @@ async def find_conflicts(errors: List[str], ignored: List[str], pmap: dict, ista
     return out
 
 
-def fmt_task_label(task: str) -> str:
+def fmt_task_label(task: str, slot: Optional[str] = None) -> str:
+    if slot and slot in SLOT_LABELS:
+        return SLOT_LABELS[slot]
     return {
-        "saglikci_24": "24s Sağlık Nöbeti",
-        "surucu_gunduz": "Sürücü 09-21",
-        "surucu_gece": "Sürücü 21-09",
-        "surucu_24": "Sürücü 24s",
+        "saglikci_24": "24 Saat Sağlık Nöbeti (09:00-09:00)",
+        "surucu_gunduz": "Gündüz Sürücü (09:00-21:00)",
+        "surucu_gece": "Gece Sürücü (21:00-09:00)",
+        "surucu_24": "24 Saat Sürücü (09:00-09:00)",
     }.get(task, task)
 
 
-async def personnel_card_data(yil: int, ay: int, pid: str, istasyon_id: str):
-    doc = await db.schedules.find_one({"yil": yil, "ay": ay, "istasyon_id": istasyon_id}, {"_id": 0})
+async def personnel_card_data(
+    yil: int,
+    ay: int,
+    pid: str,
+    istasyon_id: str,
+    schedule_doc: Optional[dict] = None,
+    personnel_map: Optional[Dict[str, dict]] = None,
+    holidays_map: Optional[Dict[str, str]] = None,
+):
+    doc = schedule_doc or await deps.db.schedules.find_one(
+        {"yil": yil, "ay": ay, "istasyon_id": istasyon_id}, {"_id": 0}
+    )
     if not doc:
         raise HTTPException(404, "Liste yok")
-    p = await db.personnel.find_one({"id": pid, "istasyon_id": istasyon_id}, {"_id": 0})
+    p = (personnel_map or {}).get(pid) or await deps.db.personnel.find_one(
+        {"id": pid, "istasyon_id": istasyon_id}, {"_id": 0}
+    )
     if not p:
         raise HTTPException(404, "Personel bulunamadı")
-    holidays = {h["tarih"]: h["ad"] for h in await get_holidays(yil)}
+    holidays = holidays_map if holidays_map is not None else {
+        h["tarih"]: h["ad"] for h in await get_holidays(yil, istasyon_id=istasyon_id)
+    }
+    # Tek doğruluk kaynağı: gunler üzerinden türet
+    assignments = [a.model_dump() for a in build_assignments_from_days(doc.get("gunler", []))]
     items = []
-    for a in sorted(doc.get("assignments", []), key=lambda x: x["tarih"]):
+    for a in sorted(assignments, key=lambda x: (x["tarih"], x["baslangic"])):
         if a["personel_id"] != pid:
             continue
         d = date.fromisoformat(a["tarih"])
         items.append({
-            "tarih": a["tarih"], "gun": GUNLER_TR[d.weekday()], "gorev": fmt_task_label(a["gorev"]),
-            "saat_araligi": f"{a['baslangic']}-{a['bitis']}", "saat": a["saat"],
-            "tatil": holidays.get(a["tarih"]), "hafta_sonu": d.weekday() >= 5,
+            "tarih": a["tarih"],
+            "gun": GUNLER_TR[d.weekday()],
+            "gorev": fmt_task_label(a["gorev"], a.get("slot")),
+            "saat_araligi": f"{a['baslangic']}-{a['bitis']}",
+            "saat": a["saat"],
+            "tatil": holidays.get(a["tarih"]),
+            "hafta_sonu": d.weekday() >= 5,
         })
     toplam = sum(i["saat"] for i in items)
     return p, items, toplam

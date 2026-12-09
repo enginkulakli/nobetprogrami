@@ -1,0 +1,67 @@
+"""112 Nöbet Listesi — Google OR-Tools CP-SAT nöbet motoru ve ortak doğrulama paketi."""
+from engine.constants import (
+    DEFAULT_MAX_GUN_ASIRI,
+    DEFAULT_SAGLIKCI_MAX_GAP,
+    DRIVER_SLOTS,
+    DRIVER_TASKS,
+    HEALTH_ROLES,
+    PERIOD_LABELS,
+    SLOT_TO_TASK,
+    SLOTS_ORDER,
+    TASKS,
+    build_assignments_from_days,
+    contrast_text_color,
+    default_color_for_index,
+    is_driver_eligible,
+    is_health_role,
+    iter_days,
+    normalize_hex_color,
+    task_time_window,
+)
+from engine.leave_rules import (
+    AnnualLeaveConstraints,
+    block_calendar_days,
+    compute_normal_target,
+    derive_leave_constraints,
+    extract_annual_leave_blocks,
+)
+from engine.validator import (
+    compute_violations,
+    evaluate_manual_candidates,
+    validate_manual_assignment,
+    validate_schedule,
+)
+from engine.cpsat_solver import SolveResult, solve_monthly_schedule
+from engine.explainer import diagnose_infeasibility
+
+__all__ = [
+    "DEFAULT_MAX_GUN_ASIRI",
+    "DEFAULT_SAGLIKCI_MAX_GAP",
+    "DRIVER_SLOTS",
+    "DRIVER_TASKS",
+    "HEALTH_ROLES",
+    "PERIOD_LABELS",
+    "SLOT_TO_TASK",
+    "SLOTS_ORDER",
+    "TASKS",
+    "build_assignments_from_days",
+    "contrast_text_color",
+    "default_color_for_index",
+    "is_driver_eligible",
+    "is_health_role",
+    "iter_days",
+    "normalize_hex_color",
+    "task_time_window",
+    "AnnualLeaveConstraints",
+    "block_calendar_days",
+    "compute_normal_target",
+    "derive_leave_constraints",
+    "extract_annual_leave_blocks",
+    "compute_violations",
+    "evaluate_manual_candidates",
+    "validate_manual_assignment",
+    "validate_schedule",
+    "SolveResult",
+    "solve_monthly_schedule",
+    "diagnose_infeasibility",
+]
