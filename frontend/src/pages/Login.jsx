@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Activity, Lock, User, Loader2 } from "lucide-react";
 import { formatApiError } from "@/lib/api";
+import { VersionBadge } from "@/components/VersionBadge";
 
 export default function Login() {
   const { login } = useAuth();
@@ -44,7 +45,10 @@ export default function Login() {
             İstasyonunuzun aylık nöbet listesini otomatik oluşturun, izinleri ve tercihleri yönetin, adil dağıtımı tek ekrandan takip edin.
           </p>
         </div>
-        <div className="text-xs text-primary-foreground/60">© 112 Acil Sağlık Hizmetleri</div>
+        <div className="space-y-2 relative z-10">
+          <div className="text-xs text-primary-foreground/60">© 112 Acil Sağlık Hizmetleri</div>
+          <VersionBadge />
+        </div>
         <div className="absolute -right-24 -bottom-24 w-96 h-96 rounded-full bg-primary-foreground/5" />
         <div className="absolute -right-10 top-20 w-40 h-40 rounded-full bg-primary-foreground/5" />
       </div>
@@ -95,6 +99,9 @@ export default function Login() {
             </Button>
           </form>
         </div>
+      </div>
+      <div className="lg:hidden">
+        <VersionBadge floating />
       </div>
     </div>
   );

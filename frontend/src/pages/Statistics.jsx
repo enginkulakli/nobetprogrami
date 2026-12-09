@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, MONTHS_TR, PERSONNEL_LABELS } from "@/lib/api";
+import { api, MONTHS_TR, PERSONNEL_LABELS, getYearOptions } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -35,7 +35,7 @@ export default function Statistics() {
           <Select value={String(yil)} onValueChange={(v) => setYil(Number(v))}>
             <SelectTrigger className="w-24"><SelectValue /></SelectTrigger>
             <SelectContent>
-              {[2024,2025,2026,2027].map(y=><SelectItem key={y} value={String(y)}>{y}</SelectItem>)}
+              {getYearOptions(yil).map(y=><SelectItem key={y} value={String(y)}>{y}</SelectItem>)}
             </SelectContent>
           </Select>
           <Select value={String(ay)} onValueChange={(v) => setAy(Number(v))}>
@@ -96,12 +96,18 @@ export default function Statistics() {
                       <TableHead className="text-right">Gündüz</TableHead>
                       <TableHead className="text-right">Gece</TableHead>
                       <TableHead className="text-right">24s Sür.</TableHead>
+                      <TableHead className="text-right">Gün Aşırı</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {stats.map((s) => (
                       <TableRow key={s.personel_id} data-testid={`stats-row-${s.personel_id}`}>
-                        <TableCell className="font-medium">{s.ad_soyad}</TableCell>
+                        <TableCell className="font-medium">
+                          <span className="inline-flex items-center gap-2">
+                            {s.renk && <span className="w-2.5 h-2.5 rounded-full shrink-0 border border-black/15" style={{ backgroundColor: s.renk }} />}
+                            {s.ad_soyad}
+                          </span>
+                        </TableCell>
                         <TableCell className="text-xs">{PERSONNEL_LABELS[s.personel_turu]}</TableCell>
                         <TableCell className="text-right font-mono" data-testid={`toplam-nobet-${s.personel_id}`}>{s.toplam_nobet}</TableCell>
                         <HalfCell value={s.nobet_1_15} target={s.nobet_hedef_1_15} testid={`nobet-1-15-${s.personel_id}`} />
@@ -120,6 +126,7 @@ export default function Statistics() {
                         <TableCell className="text-right font-mono">{s.gunduz}</TableCell>
                         <TableCell className="text-right font-mono">{s.gece}</TableCell>
                         <TableCell className="text-right font-mono">{s.surucu_24}</TableCell>
+                        <TableCell className="text-right font-mono" data-testid={`gun-asiri-${s.personel_id}`}>{s.gun_asiri ?? 0}</TableCell>
                       </TableRow>
                     ))}
                   </TableBody>

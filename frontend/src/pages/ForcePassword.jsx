@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ShieldCheck, Lock, Loader2, LogOut } from "lucide-react";
 import { formatApiError } from "@/lib/api";
+import { VersionBadge } from "@/components/VersionBadge";
 
 export default function ForcePassword() {
   const { changePassword, logout, user } = useAuth();
@@ -17,7 +18,7 @@ export default function ForcePassword() {
   const submit = async (e) => {
     e.preventDefault();
     setError("");
-    if (yeni.length < 4) { setError("Yeni şifre en az 4 karakter olmalı"); return; }
+    if (yeni.length < 6) { setError("Yeni şifre en az 6 karakter olmalı"); return; }
     if (yeni !== tekrar) { setError("Yeni şifreler eşleşmiyor"); return; }
     if (yeni === eski) { setError("Yeni şifre mevcut şifreden farklı olmalı"); return; }
     setBusy(true);
@@ -78,6 +79,7 @@ export default function ForcePassword() {
           </Button>
         </form>
       </div>
+      <VersionBadge floating />
     </div>
   );
 }

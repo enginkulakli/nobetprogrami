@@ -9,11 +9,11 @@ import { toast } from "sonner";
 import { ArrowRightLeft, Pencil } from "lucide-react";
 
 const SLOTS = [
-  { key: "saglikci_1", label: "Sağlıkçı 1", roles: ["saglikci", "saglikci_surucu"] },
-  { key: "saglikci_2", label: "Sağlıkçı 2", roles: ["saglikci", "saglikci_surucu"] },
-  { key: "surucu_gunduz", label: "Sürücü 09-21", roles: ["surucu", "saglikci_surucu"] },
-  { key: "surucu_gece", label: "Sürücü 21-09", roles: ["surucu", "saglikci_surucu"] },
-  { key: "surucu_24", label: "24s Sürücü", roles: ["saglikci_surucu"] },
+  { key: "saglikci_1", label: "Paramedik", matches: (p) => ["paramedik", "saglikci", "saglikci_surucu"].includes(p.personel_turu) },
+  { key: "saglikci_2", label: "ATT", matches: (p) => ["att", "saglikci", "saglikci_surucu"].includes(p.personel_turu) },
+  { key: "surucu_gunduz", label: "Gündüz Sürücü (09-21)", matches: (p) => p.personel_turu === "surucu" || p.personel_turu === "saglikci_surucu" || (["paramedik", "att"].includes(p.personel_turu) && !!p.surucu_yapabilir) },
+  { key: "surucu_gece", label: "Gece Sürücü (21-09)", matches: (p) => p.personel_turu === "surucu" || p.personel_turu === "saglikci_surucu" || (["paramedik", "att"].includes(p.personel_turu) && !!p.surucu_yapabilir) },
+  { key: "surucu_24", label: "24 Saat Sürücü (09-09)", matches: (p) => p.personel_turu === "surucu" || p.personel_turu === "saglikci_surucu" || (["paramedik", "att"].includes(p.personel_turu) && !!p.surucu_yapabilir) },
 ];
 
 const KAYNAK = {
@@ -99,7 +99,7 @@ export function CarryoverCard({ yil, ay, personnel, pmap, refreshKey }) {
                         <SelectTrigger className="h-8 text-xs" data-testid={`carry-${day.tarih}-${s.key}`}><SelectValue /></SelectTrigger>
                         <SelectContent>
                           <SelectItem value="none">— Boş —</SelectItem>
-                          {personnel.filter((p) => s.roles.includes(p.personel_turu)).map((p) => (
+                          {personnel.filter((p) => s.matches(p)).map((p) => (
                             <SelectItem key={p.id} value={p.id}>{p.ad_soyad}</SelectItem>
                           ))}
                         </SelectContent>

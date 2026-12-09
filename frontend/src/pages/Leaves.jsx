@@ -98,7 +98,10 @@ export default function Leaves() {
         <div>
           <div className="text-xs font-bold uppercase tracking-[0.2em] text-muted-foreground">Personel Tercihleri</div>
           <h1 className="font-heading text-3xl sm:text-4xl font-extrabold tracking-tight mt-1">İzinler / İstekler</h1>
-          <p className="text-muted-foreground mt-1">Yıllık izin, nöbet istememe ve mümkünse nöbet tutma tercihleri</p>
+          <p className="text-muted-foreground mt-1">
+            Yıllık izin (başlangıç ve bitiş günleri dahil; öncesinde 4 gün önce zorunlu nöbet + 3 boş gün, bitiminden sonraki ilk gün zorunlu nöbet;
+            yalnızca resmi tatil olmayan hafta içi izin günleri × 8s mesaiden düşülür), nöbet istememe ve nöbet tutma tercihleri.
+          </p>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-[300px_1fr] gap-4 items-start">

@@ -1,5 +1,11 @@
 import { useEffect, useState } from "react";
-import { api, PERSONNEL_LABELS } from "@/lib/api";
+import {
+  api,
+  PERSONNEL_LABELS,
+  PRESET_PERSONNEL_COLORS,
+  getContrastTextColor,
+  formatApiError,
+} from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,28 +14,22 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
-import { Trash2, Pencil, UserPlus, Clock } from "lucide-react";
+import { Trash2, Pencil, UserPlus, Clock, Check } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
 
-const colorForIndex = (index) => {
-  const hue = (index * 137.508) % 360;
-  const saturation = 0.72;
-  const lightness = 0.42;
-  const chroma = (1 - Math.abs(2 * lightness - 1)) * saturation;
-  const x = chroma * (1 - Math.abs((hue / 60) % 2 - 1));
-  const m = lightness - chroma / 2;
-  let rgb;
-  if (hue < 60) rgb = [chroma, x, 0];
-  else if (hue < 120) rgb = [x, chroma, 0];
-  else if (hue < 180) rgb = [0, chroma, x];
-  else if (hue < 240) rgb = [0, x, chroma];
-  else if (hue < 300) rgb = [x, 0, chroma];
-  else rgb = [chroma, 0, x];
-  return "#" + rgb.map((v) => Math.round((v + m) * 255).toString(16).padStart(2, "0")).join("");
+const colorForIndex = (index) => PRESET_PERSONNEL_COLORS[index % PRESET_PERSONNEL_COLORS.length];
+
+const emptyForm = {
+  ad_soyad: "",
+  personel_turu: "paramedik",
+  aktif: true,
+  hedef_saat: 180,
+  aciklama: "",
+  fazla_mesai: false,
+  surucu_yapabilir: false,
+  renk: "#2563EB",
 };
-const emptyForm = { ad_soyad: "", personel_turu: "paramedik", aktif: true, hedef_saat: 180, aciklama: "", fazla_mesai: false, surucu_tercihi: "yok", surucu_yapabilir: false, renk: "#2563EB" };
-const TERCIH_LABELS = { "12": "12s sürücü", "24": "24s sürücü", "24_saat_surucu": "24 Saat Sürücü", yok: "Tercih yok" };
 
 export default function Personnel() {
   const [list, setList] = useState([]);
@@ -43,26 +43,55 @@ export default function Personnel() {
   };
   useEffect(() => { load(); }, []);
 
-  const openNew = () => { setForm({ ...emptyForm, renk: colorForIndex(list.length) }); setEditingId(null); setOpen(true); };
+  const openNew = () => {
+    setForm({ ...emptyForm, renk: colorForIndex(list.length) });
+    setEditingId(null);
+    setOpen(true);
+  };
+
   const openEdit = (p) => {
-    setForm({ ad_soyad: p.ad_soyad, personel_turu: p.personel_turu, aktif: p.aktif, hedef_saat: p.hedef_saat, aciklama: p.aciklama || "",
-      fazla_mesai: !!p.fazla_mesai, surucu_tercihi: p.surucu_tercihi || "yok", surucu_yapabilir: !!p.surucu_yapabilir, renk: p.renk || "#2563EB" });
+    setForm({
+      ad_soyad: p.ad_soyad,
+      personel_turu: p.personel_turu,
+      aktif: p.aktif,
+      hedef_saat: p.hedef_saat,
+      aciklama: p.aciklama || "",
+      fazla_mesai: !!p.fazla_mesai,
+      surucu_yapabilir: !!p.surucu_yapabilir,
+      renk: p.renk || "#2563EB",
+    });
     setEditingId(p.id);
     setOpen(true);
   };
 
   const save = async () => {
-    if (!form.ad_soyad.trim()) { toast.error("Ad soyad gerekli"); return; }
+    if (!form.ad_soyad.trim()) {
+      toast.error("Ad soyad gerekli");
+      return;
+    }
     try {
+      const payload = {
+        ad_soyad: form.ad_soyad.trim(),
+        personel_turu: form.personel_turu,
+        aktif: form.aktif,
+        hedef_saat: form.hedef_saat,
+        aciklama: form.aciklama,
+        fazla_mesai: form.fazla_mesai,
+        surucu_yapabilir: ["paramedik", "att"].includes(form.personel_turu) ? form.surucu_yapabilir : false,
+        renk: form.renk,
+      };
       if (editingId) {
-        await api.patch(`/personnel/${editingId}`, form);
-        toast.success("Güncellendi");
+        await api.patch(`/personnel/${editingId}`, payload);
+        toast.success("Personel güncellendi");
       } else {
-        await api.post("/personnel", form);
-        toast.success("Eklendi");
+        await api.post("/personnel", payload);
+        toast.success("Personel eklendi");
       }
-      setOpen(false); load();
-    } catch (e) { toast.error("Hata: " + e.message); }
+      setOpen(false);
+      load();
+    } catch (e) {
+      toast.error("Hata: " + formatApiError(e));
+    }
   };
 
   const toggleOvertime = async (p) => {
@@ -71,7 +100,9 @@ export default function Personnel() {
   };
 
   const setAllOvertime = async (on) => {
-    await api.post("/personnel/fazla-mesai", { personel_ids: on ? list.filter((x) => x.aktif).map((x) => x.id) : [] });
+    await api.post("/personnel/fazla-mesai", {
+      personel_ids: on ? list.filter((x) => x.aktif).map((x) => x.id) : [],
+    });
     toast.success(on ? "Tüm aktif personel fazla mesai için seçildi" : "Fazla mesai seçimleri kaldırıldı");
     load();
   };
@@ -97,13 +128,24 @@ export default function Personnel() {
 
       <Card data-testid="overtime-card">
         <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 font-heading text-base"><Clock className="w-5 h-5 text-amber-600" /> Fazla Mesai Yapmak İsteyen Personeller</CardTitle>
+          <CardTitle className="flex items-center gap-2 font-heading text-base">
+            <Clock className="w-5 h-5 text-amber-600" /> Fazla Mesai Yapmak İsteyen Personeller
+          </CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
-          <p className="text-sm text-muted-foreground">Önce tüm personelin normal çalışma saati (hafta içi gün × 8s − tatil − izin) doldurulur; kalan görevler yalnızca burada seçili personele fazla mesai olarak, adil biçimde dağıtılır.</p>
+          <p className="text-sm text-muted-foreground">
+            Önce tüm personelin normal çalışma saati (hafta içi gün × 8s − resmi tatil − hafta içi yıllık izin) doldurulur;
+            kalan görevler öncelikle burada seçili personele adil biçimde dağıtılır.
+          </p>
           <div className="flex flex-wrap gap-2">
             {list.filter((x) => x.aktif).map((x) => (
-              <label key={x.id} className={`flex items-center gap-2 px-3 py-1.5 rounded-full border text-sm cursor-pointer transition-colors ${x.fazla_mesai ? "bg-amber-50 border-amber-300 text-amber-900" : "border-border hover:bg-secondary"}`} data-testid={`overtime-chip-${x.id}`}>
+              <label
+                key={x.id}
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-full border text-sm cursor-pointer transition-colors ${
+                  x.fazla_mesai ? "bg-amber-50 border-amber-300 text-amber-900" : "border-border hover:bg-secondary"
+                }`}
+                data-testid={`overtime-chip-${x.id}`}
+              >
                 <Checkbox checked={!!x.fazla_mesai} onCheckedChange={() => toggleOvertime(x)} data-testid={`overtime-check-${x.id}`} />
                 {x.ad_soyad}
               </label>
@@ -112,7 +154,9 @@ export default function Personnel() {
           <div className="flex gap-2 text-xs">
             <Button size="sm" variant="outline" onClick={() => setAllOvertime(true)} data-testid="overtime-all-btn">Tümünü Seç</Button>
             <Button size="sm" variant="ghost" onClick={() => setAllOvertime(false)} data-testid="overtime-none-btn">Temizle</Button>
-            <span className="self-center text-muted-foreground" data-testid="overtime-count">{list.filter((x) => x.fazla_mesai && x.aktif).length} personel seçili</span>
+            <span className="self-center text-muted-foreground" data-testid="overtime-count">
+              {list.filter((x) => x.fazla_mesai && x.aktif).length} personel seçili
+            </span>
           </div>
         </CardContent>
       </Card>
@@ -125,7 +169,7 @@ export default function Personnel() {
                 <TableRow>
                   <TableHead>Ad Soyad</TableHead>
                   <TableHead>Personel Türü</TableHead>
-                  <TableHead>Sürücü Tercihi</TableHead>
+                  <TableHead>Sürücü Yetkisi</TableHead>
                   <TableHead>Fazla Mesai</TableHead>
                   <TableHead>Durum</TableHead>
                   <TableHead className="text-right">İşlem</TableHead>
@@ -135,31 +179,55 @@ export default function Personnel() {
                 {list.length === 0 && (
                   <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-8">Henüz personel yok</TableCell></TableRow>
                 )}
-                {list.map((p) => (
-                  <TableRow key={p.id} data-testid={`personnel-row-${p.id}`}>
-                    <TableCell className="font-medium"><span className="inline-flex items-center gap-2"><span className="inline-block w-3 h-3 rounded-full border border-black/10" style={{ backgroundColor: p.renk || "#DCEBFA" }} /><span style={{ color: p.renk || "#2563EB" }}>{p.ad_soyad}</span></span></TableCell>
-                    <TableCell>
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-secondary text-secondary-foreground text-xs font-semibold">
-                        {PERSONNEL_LABELS[p.personel_turu]}
-                      </span>
-                    </TableCell>
-                    <TableCell className="text-xs">{p.personel_turu === "surucu" || p.surucu_yapabilir ? TERCIH_LABELS[p.surucu_tercihi || "yok"] : <span className="text-muted-foreground">—</span>}</TableCell>
-                    <TableCell>{p.fazla_mesai ? <span className="text-xs font-semibold text-amber-700">Evet</span> : <span className="text-xs text-muted-foreground">Hayır</span>}</TableCell>
-                    <TableCell>
-                      {p.aktif
-                        ? <span className="text-xs font-semibold text-green-700">Aktif</span>
-                        : <span className="text-xs font-semibold text-muted-foreground">Pasif</span>}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button size="icon" variant="ghost" onClick={() => openEdit(p)} data-testid={`edit-personnel-${p.id}`}>
-                        <Pencil className="w-4 h-4" />
-                      </Button>
-                      <Button size="icon" variant="ghost" onClick={() => remove(p.id)} data-testid={`delete-personnel-${p.id}`}>
-                        <Trash2 className="w-4 h-4 text-red-600" />
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
+                {list.map((p) => {
+                  const bg = p.renk || "#E2E8F0";
+                  const fg = getContrastTextColor(bg);
+                  return (
+                    <TableRow key={p.id} data-testid={`personnel-row-${p.id}`}>
+                      <TableCell className="font-medium">
+                        <span
+                          className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md text-xs font-semibold shadow-sm"
+                          style={{ backgroundColor: bg, color: fg }}
+                          data-testid={`personnel-color-pill-${p.id}`}
+                        >
+                          {p.ad_soyad}
+                        </span>
+                      </TableCell>
+                      <TableCell>
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-secondary text-secondary-foreground text-xs font-semibold">
+                          {PERSONNEL_LABELS[p.personel_turu] || p.personel_turu}
+                        </span>
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        {p.personel_turu === "surucu" ? (
+                          <span className="font-semibold text-primary">Sürücü Kadrosu</span>
+                        ) : p.surucu_yapabilir ? (
+                          <span className="font-semibold text-emerald-700">Evet (24s öncelikli)</span>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        {p.fazla_mesai
+                          ? <span className="text-xs font-semibold text-amber-700">Evet</span>
+                          : <span className="text-xs text-muted-foreground">Hayır</span>}
+                      </TableCell>
+                      <TableCell>
+                        {p.aktif
+                          ? <span className="text-xs font-semibold text-green-700">Aktif</span>
+                          : <span className="text-xs font-semibold text-muted-foreground">Pasif</span>}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <Button size="icon" variant="ghost" onClick={() => openEdit(p)} data-testid={`edit-personnel-${p.id}`}>
+                          <Pencil className="w-4 h-4" />
+                        </Button>
+                        <Button size="icon" variant="ghost" onClick={() => remove(p.id)} data-testid={`delete-personnel-${p.id}`}>
+                          <Trash2 className="w-4 h-4 text-red-600" />
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
           </div>
@@ -167,7 +235,7 @@ export default function Personnel() {
       </Card>
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent data-testid="personnel-dialog">
+        <DialogContent className="max-w-lg" data-testid="personnel-dialog">
           <DialogHeader>
             <DialogTitle>{editingId ? "Personel Düzenle" : "Yeni Personel"}</DialogTitle>
           </DialogHeader>
@@ -176,64 +244,102 @@ export default function Personnel() {
               <Label>Ad Soyad</Label>
               <Input value={form.ad_soyad} onChange={(e) => setForm({ ...form, ad_soyad: e.target.value })} data-testid="input-ad-soyad" />
             </div>
+
             <div>
-              <Label>Personel Rengi</Label>
-              <div className="flex items-center gap-3 mt-1">
-                <Input type="color" value={form.renk || "#2563EB"} onChange={(e) => setForm({ ...form, renk: e.target.value })} className="h-10 w-16 p-1 cursor-pointer" data-testid="input-personnel-color" />
-                <span className="text-sm text-muted-foreground">Listede bu rengin tonuyla gösterilir.</span>
+              <Label>Personel Rengi (Nöbet Listesi, Excel ve PDF)</Label>
+              <div className="mt-2 space-y-2.5">
+                <div className="flex flex-wrap gap-1.5" data-testid="preset-color-palette">
+                  {PRESET_PERSONNEL_COLORS.map((hex) => {
+                    const active = (form.renk || "").toUpperCase() === hex.toUpperCase();
+                    return (
+                      <button
+                        key={hex}
+                        type="button"
+                        onClick={() => setForm({ ...form, renk: hex })}
+                        className={`w-7 h-7 rounded-md border flex items-center justify-center transition-transform ${
+                          active ? "ring-2 ring-primary scale-110 border-primary" : "border-black/15 hover:scale-105"
+                        }`}
+                        style={{ backgroundColor: hex, color: getContrastTextColor(hex) }}
+                        title={hex}
+                        data-testid={`preset-color-${hex.slice(1)}`}
+                      >
+                        {active && <Check className="w-3.5 h-3.5" />}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center gap-3">
+                  <Input
+                    type="color"
+                    value={form.renk || "#2563EB"}
+                    onChange={(e) => setForm({ ...form, renk: e.target.value.toUpperCase() })}
+                    className="h-9 w-16 p-1 cursor-pointer"
+                    data-testid="input-personnel-color"
+                  />
+                  <span
+                    className="inline-flex items-center px-3 py-1.5 rounded-md text-xs font-semibold shadow-sm border border-black/10"
+                    style={{
+                      backgroundColor: form.renk || "#2563EB",
+                      color: getContrastTextColor(form.renk || "#2563EB"),
+                    }}
+                    data-testid="color-preview-pill"
+                  >
+                    {form.ad_soyad.trim() || "Önizleme Personel"}
+                  </span>
+                </div>
               </div>
             </div>
+
             <div>
               <Label>Personel Türü</Label>
               <Select value={form.personel_turu} onValueChange={(v) => setForm({ ...form, personel_turu: v })}>
                 <SelectTrigger data-testid="select-personel-turu"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {![ "paramedik", "att", "surucu" ].includes(form.personel_turu) && <SelectItem value={form.personel_turu} disabled>Eski tür: {PERSONNEL_LABELS[form.personel_turu] || form.personel_turu} (yeni tür seçin)</SelectItem>}
+                  {!["paramedik", "att", "surucu"].includes(form.personel_turu) && (
+                    <SelectItem value={form.personel_turu} disabled>
+                      Eski tür: {PERSONNEL_LABELS[form.personel_turu] || form.personel_turu} (yeni tür seçin)
+                    </SelectItem>
+                  )}
                   <SelectItem value="paramedik">Paramedik</SelectItem>
                   <SelectItem value="att">ATT</SelectItem>
                   <SelectItem value="surucu">Sürücü</SelectItem>
                 </SelectContent>
               </Select>
             </div>
+
             {["paramedik", "att"].includes(form.personel_turu) && (
               <div className="flex items-center justify-between rounded-md border p-3">
                 <div>
                   <Label>Sürücü Nöbeti Tutabilir</Label>
-                  <p className="text-xs text-muted-foreground">Açıksa bu personel 12 veya 24 saatlik sürücü nöbetine atanabilir.</p>
+                  <p className="text-xs text-muted-foreground">
+                    Açıksa, sürücü hedefleri tamamlandıktan sonra 24 saat öncelikli (gerekirse 12 saat) sürücü nöbeti atanabilir.
+                  </p>
                 </div>
                 <Switch
                   checked={!!form.surucu_yapabilir}
-                  onCheckedChange={(v) => setForm({ ...form, surucu_yapabilir: v, surucu_tercihi: v ? form.surucu_tercihi : "yok" })}
+                  onCheckedChange={(v) => setForm({ ...form, surucu_yapabilir: v })}
                   data-testid="switch-surucu-yapabilir"
                 />
               </div>
             )}
-            {(form.personel_turu === "surucu" || form.surucu_yapabilir) && (
-              <div>
-                <Label>Sürücü Nöbet Tercihi</Label>
-                <Select value={form.surucu_tercihi} onValueChange={(v) => setForm({ ...form, surucu_tercihi: v })}>
-                  <SelectTrigger data-testid="select-surucu-tercihi"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="12">12 saat sürücü istiyorum</SelectItem>
-                    <SelectItem value="24">24 saat sürücü istiyorum</SelectItem>
-                    <SelectItem value="24_saat_surucu">24 Saat Sürücü</SelectItem>
-                    <SelectItem value="yok">Tercihim yok</SelectItem>
-                  </SelectContent>
-                </Select>
-                <p className="text-xs text-muted-foreground mt-1">Tercih, algoritmanın 12 saatlik veya 24 saatlik sürücü görevini dağıtırken kullandığı önceliktir. 24 saatlik sürücü atanırsa aynı gün ayrıca 12 saatlik sürücü atanmaz.</p>
-              </div>
-            )}
+
             <div className="flex items-center justify-between">
               <div>
                 <Label>Fazla Mesai Yapabilir</Label>
-                <p className="text-xs text-muted-foreground">Normal hedefin üzerinde görev alabilir</p>
+                <p className="text-xs text-muted-foreground">Normal çalışma hedefinin üzerinde görev almaya gönüllü</p>
               </div>
-              <Switch checked={form.fazla_mesai} onCheckedChange={(v) => setForm({ ...form, fazla_mesai: v })} data-testid="switch-fazla-mesai" />
+              <Switch
+                checked={form.fazla_mesai}
+                onCheckedChange={(v) => setForm({ ...form, fazla_mesai: v })}
+                data-testid="switch-fazla-mesai"
+              />
             </div>
+
             <div>
               <Label>Açıklama</Label>
               <Input value={form.aciklama} onChange={(e) => setForm({ ...form, aciklama: e.target.value })} />
             </div>
+
             <div className="flex items-center justify-between">
               <Label>Aktif</Label>
               <Switch checked={form.aktif} onCheckedChange={(v) => setForm({ ...form, aktif: v })} data-testid="switch-aktif" />

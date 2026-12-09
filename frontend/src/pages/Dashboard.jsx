@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, PERSONNEL_LABELS, MONTHS_TR } from "@/lib/api";
+import { api, PERSONNEL_LABELS, MONTHS_TR, getYearOptions } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Users, Stethoscope, Car, UserCog, CalendarClock, ListChecks, Sparkles, AlertTriangle, Info, CircleDashed, ShieldCheck } from "lucide-react";
@@ -56,7 +56,7 @@ export default function Dashboard() {
             <Select value={String(yil)} onValueChange={(v) => setYil(Number(v))}>
               <SelectTrigger className="w-24" data-testid="year-select"><SelectValue /></SelectTrigger>
               <SelectContent>
-                {[2024,2025,2026,2027].map(y=><SelectItem key={y} value={String(y)}>{y}</SelectItem>)}
+                {getYearOptions(yil).map(y=><SelectItem key={y} value={String(y)}>{y}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
@@ -74,9 +74,9 @@ export default function Dashboard() {
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <StatCard icon={Users} label="Toplam Personel" value={counts.total} testid="stat-total" />
-        <StatCard icon={Stethoscope} label="Sağlıkçı" value={counts.saglikci || 0} testid="stat-saglikci" />
+        <StatCard icon={Stethoscope} label="Paramedik" value={(counts.paramedik || 0) + (counts.saglikci || 0)} testid="stat-paramedik" />
+        <StatCard icon={UserCog} label="ATT" value={(counts.att || 0) + (counts.saglikci_surucu || 0)} testid="stat-att" />
         <StatCard icon={Car} label="Sürücü" value={counts.surucu || 0} testid="stat-surucu" />
-        <StatCard icon={UserCog} label="Sağlıkçı + Sürücü" value={counts.saglikci_surucu || 0} testid="stat-hybrid" />
       </div>
 
       {summary?.exists && <SummaryCard summary={summary} />}

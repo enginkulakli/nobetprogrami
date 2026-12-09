@@ -79,7 +79,8 @@ export function AuthProvider({ children }) {
   };
 
   const changePassword = async (eski_sifre, yeni_sifre) => {
-    await api.post("/auth/change-password", { eski_sifre, yeni_sifre });
+    const r = await api.post("/auth/change-password", { eski_sifre, yeni_sifre });
+    if (r.data?.token) writeAuthValue(TOKEN_KEY, r.data.token);
     setUser((u) => ({ ...u, sifre_degistirildi: true }));
   };
 

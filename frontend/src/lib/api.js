@@ -102,11 +102,37 @@ export const PERSONNEL_LABELS = {
 };
 
 export const TASK_LABELS = {
-  saglikci_24: "24s Sağlık Nöbeti",
-  surucu_gunduz: "Sürücü 09-21",
-  surucu_gece: "Sürücü 21-09",
-  surucu_24: "24s Sürücü",
+  saglikci_24: "24s Sağlık Nöbeti (09:00-09:00)",
+  surucu_gunduz: "Gündüz Sürücü (09:00-21:00)",
+  surucu_gece: "Gece Sürücü (21:00-09:00)",
+  surucu_24: "24s Sürücü (09:00-09:00)",
 };
+
+export const PRESET_PERSONNEL_COLORS = [
+  "#2563EB", "#0891B2", "#0D9488", "#16A34A", "#65A30D",
+  "#CA8A04", "#EA580C", "#DC2626", "#E11D48", "#9333EA",
+  "#4F46E5", "#334155", "#BFDBFE", "#BAE6FD", "#A7F3D0",
+  "#FDE68A", "#FED7AA", "#FECACA", "#E9D5FF", "#E2E8F0",
+];
+
+export function getContrastTextColor(hexColor) {
+  if (typeof hexColor !== "string") return "#111827";
+  const clean = hexColor.trim();
+  if (!/^#[0-9a-fA-F]{6}$/.test(clean)) return "#111827";
+  const r = parseInt(clean.slice(1, 3), 16);
+  const g = parseInt(clean.slice(3, 5), 16);
+  const b = parseInt(clean.slice(5, 7), 16);
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance > 0.58 ? "#111827" : "#FFFFFF";
+}
+
+export function getYearOptions(centerYear = new Date().getFullYear()) {
+  const start = Math.min(2024, centerYear - 2);
+  const end = Math.max(centerYear + 5, 2030);
+  const years = [];
+  for (let y = start; y <= end; y += 1) years.push(y);
+  return years;
+}
 
 export const MONTHS_TR = [
   "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",

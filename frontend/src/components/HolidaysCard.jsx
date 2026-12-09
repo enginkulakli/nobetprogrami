@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, trDayShort } from "@/lib/api";
+import { api, trDayShort, getYearOptions } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -38,7 +38,7 @@ export function HolidaysCard() {
         <CardTitle className="flex items-center gap-2 font-heading"><Flag className="w-5 h-5" /> Resmi Tatiller</CardTitle>
         <Select value={String(yil)} onValueChange={(v) => setYil(Number(v))}>
           <SelectTrigger className="w-24 h-8" data-testid="holiday-year"><SelectValue /></SelectTrigger>
-          <SelectContent>{[2024, 2025, 2026, 2027].map((y) => <SelectItem key={y} value={String(y)}>{y}</SelectItem>)}</SelectContent>
+          <SelectContent>{getYearOptions(yil).map((y) => <SelectItem key={y} value={String(y)}>{y}</SelectItem>)}</SelectContent>
         </Select>
       </CardHeader>
       <CardContent className="space-y-3">

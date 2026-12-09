@@ -11,6 +11,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { useState } from "react";
 import { Menu, X } from "lucide-react";
 import { toast } from "sonner";
+import { VersionBadge } from "@/components/VersionBadge";
 
 const baseLinks = [
   { to: "/", label: "Ana Sayfa", icon: LayoutDashboard, testid: "nav-home" },
@@ -145,12 +146,13 @@ export default function Layout({ children }) {
           </div>
         </div>
         <nav className="flex-1 p-3 space-y-1"><NavItems /></nav>
-        <div className="p-3 border-t border-border">
+        <div className="p-3 border-t border-border space-y-2">
           <Button variant="outline" className="w-full justify-start gap-2" data-testid="theme-toggle-sidebar"
             onClick={() => setTheme(theme === "light" ? "emergency" : "light")}>
             <span className={`w-3 h-3 rounded-full ${theme === "light" ? "bg-primary" : "bg-red-600"}`} />
             {theme === "light" ? "Modern Tema" : "Acil Teması"}
           </Button>
+          <VersionBadge />
         </div>
       </aside>
 
@@ -209,6 +211,9 @@ export default function Layout({ children }) {
       </div>
 
       <ChangePasswordDialog open={pwOpen} onOpenChange={setPwOpen} />
+      <div className="md:hidden">
+        <VersionBadge floating />
+      </div>
     </div>
   );
 }
