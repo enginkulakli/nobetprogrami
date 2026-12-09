@@ -291,7 +291,7 @@ export default function Schedule() {
             <div className="text-xs font-bold uppercase tracking-[0.2em] text-muted-foreground">Aylık Nöbet Planı</div>
             <div className="flex items-center gap-3 mt-1">
               <h1 className="font-heading text-3xl sm:text-4xl font-extrabold tracking-tight">Nöbet Listesi</h1>
-              {badge && (
+              {badge && hardViolationsCount === 0 && (
                 <Badge variant="outline" className={badge.cls} data-testid="solver-status-badge">
                   {badge.label}
                 </Badge>

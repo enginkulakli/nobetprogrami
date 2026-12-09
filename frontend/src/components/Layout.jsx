@@ -133,7 +133,7 @@ export default function Layout({ children }) {
   return (
     <div className="min-h-screen bg-background text-foreground flex">
       {/* Sidebar - Desktop */}
-      <aside className="hidden md:flex md:w-64 shrink-0 border-r border-border bg-card flex-col no-print">
+      <aside className="hidden md:flex md:w-64 md:sticky md:top-0 md:h-screen shrink-0 border-r border-border bg-card flex-col no-print">
         <div className="p-6 border-b border-border">
           <div className="flex items-center gap-2">
             <div className="w-10 h-10 rounded-lg bg-primary text-primary-foreground grid place-items-center">
