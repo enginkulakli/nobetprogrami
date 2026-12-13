@@ -5,7 +5,8 @@ from datetime import date
 from typing import List, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from pymongo.errors import DuplicateKeyError
 
 import deps
 from deps import current_station
@@ -25,6 +26,8 @@ from models import (
     GenerateRequest,
     LeaveRequest,
     ManualUpdateRequest,
+    ShiftDay,
+    MonthlySchedule,
     SchedulerSettings,
     SchedulerSettingsUpdate,
     Template,
@@ -124,12 +127,24 @@ async def delete_schedule(yil: int, ay: int, istasyon_id: str = Depends(current_
 
 
 @router.post("/schedule/generate")
+async def legacy_generate(req: GenerateRequest, istasyon_id: str = Depends(current_station)):
+    # Cached older clients expect a successful response to mean a live save.
+    raise HTTPException(409, "Nöbet listesi artık önizleme ile hazırlanıyor. Lütfen sayfayı yenileyin.")
+
+
+@router.post("/schedule/preview")
 async def do_generate(req: GenerateRequest, istasyon_id: str = Depends(current_station)):
+    if not (1 <= req.ay <= 12 and 1900 <= req.yil <= 9998):
+        raise HTTPException(422, "Geçersiz yıl veya ay")
+    key = {"yil": req.yil, "ay": req.ay, "istasyon_id": istasyon_id}
+    original = await deps.db.schedules.find_one(key, {"updated_at": 1})
+    baseline = {
+        "exists": original is not None,
+        "updated_at": original.get("updated_at") if original else None,
+        "record_id": str(original["_id"]) if original else None,
+    }
     personnel = await get_active_personnel_list(istasyon_id)
     active = [p for p in personnel if p.get("aktif", True)]
-    if len(active) < 3:
-        raise HTTPException(400, "En az 3 aktif personel gerekli")
-
     pmap = {p["id"]: p for p in personnel}
     holidays = {h["tarih"] for h in await get_holidays(req.yil, istasyon_id=istasyon_id)}
     carry = await get_carryover(req.yil, req.ay, istasyon_id)
@@ -181,13 +196,6 @@ async def do_generate(req: GenerateRequest, istasyon_id: str = Depends(current_s
         doc["solver_status"] = result.status
         doc["solve_time_ms"] = round(result.solve_time_ms, 1)
 
-        if is_valid:
-            await deps.db.schedules.update_one(
-                {"yil": req.yil, "ay": req.ay, "istasyon_id": istasyon_id},
-                {"$set": doc},
-                upsert=True,
-            )
-
         return {
             "success": is_valid,
             "solver_status": result.status,
@@ -197,13 +205,21 @@ async def do_generate(req: GenerateRequest, istasyon_id: str = Depends(current_s
             "diagnostics": result.diagnostics,
             "alternatives": result.alternatives,
             "schedule": doc,
+            "baseline": baseline,
             "conflicts": conflicts,
             "ignored": safe_ignored,
             "carryover": carry,
             "ipucu": None,
         }
 
-    # Çözümsüz veya zaman aşımı: mevcut geçerli listeyi bozma, açık gerekçe ve alternatifler döndür
+    # Çözücü sonuç bulamadığında düzenlenebilir boş önizleme ver; canlı listeye dokunma.
+    blank = MonthlySchedule(
+        yil=req.yil,
+        ay=req.ay,
+        gunler=[ShiftDay(tarih=date(req.yil, req.ay, n).isoformat())
+                for n in range(1, monthrange(req.yil, req.ay)[1] + 1)],
+    ).model_dump()
+    blank.update(istasyon_id=istasyon_id, yoksayilan_istekler=safe_ignored)
     return {
         "success": False,
         "solver_status": result.status,
@@ -212,7 +228,8 @@ async def do_generate(req: GenerateRequest, istasyon_id: str = Depends(current_s
         "warnings": result.warnings,
         "diagnostics": result.diagnostics,
         "alternatives": result.alternatives,
-        "schedule": None,
+        "schedule": blank,
+        "baseline": baseline,
         "conflicts": conflicts,
         "ignored": safe_ignored,
         "carryover": carry,
@@ -222,6 +239,115 @@ async def do_generate(req: GenerateRequest, istasyon_id: str = Depends(current_s
             else "Kesin kurallar kendiliğinden gevşetilmedi. Aşağıdaki gerekçeleri ve doğrulanmış çözüm alternatiflerini inceleyin."
         ),
     }
+
+
+class DraftPayload(BaseModel):
+    yil: int = Field(ge=1900, le=9998)
+    ay: int = Field(ge=1, le=12)
+    istasyon_id: str
+    gunler: List[ShiftDay] = Field(min_length=28, max_length=31)
+    yoksayilan_istekler: List[str] = Field(default_factory=list, max_length=1000)
+
+
+class DraftBaseline(BaseModel):
+    exists: bool
+    updated_at: str | None = None
+    record_id: str | None = None
+
+
+class DraftSave(DraftPayload):
+    baseline: DraftBaseline
+    replace_existing: bool = False
+
+
+class DraftCandidates(DraftPayload):
+    tarih: str
+    slot: Literal["saglikci_1", "saglikci_2", "surucu_gunduz", "surucu_gece", "surucu_24"]
+
+
+async def _draft_context(req: DraftPayload, istasyon_id: str):
+    if req.istasyon_id != istasyon_id:
+        raise HTTPException(403, "Bu önizleme seçili istasyona ait değil.")
+    expected = [date(req.yil, req.ay, n).isoformat()
+                for n in range(1, monthrange(req.yil, req.ay)[1] + 1)]
+    if [day.tarih for day in req.gunler] != expected:
+        raise HTTPException(422, "Önizleme seçili ayın günlerini sırasıyla içermeli.")
+
+    personnel = await get_active_personnel_list(istasyon_id)
+    ids = {p["id"] for p in personnel}
+    for day in req.gunler:
+        if any(pid is not None and pid not in ids
+               for pid in (getattr(day, slot) for slot in SLOTS_ORDER)):
+            raise HTTPException(422, "Atanan personel seçili istasyonda bulunamadı.")
+    ignored = []
+    if req.yoksayilan_istekler:
+        leave_docs = await deps.db.leaves.find(
+            {"istasyon_id": istasyon_id, "id": {"$in": req.yoksayilan_istekler}}, {"_id": 0}
+        ).to_list(1000)
+        ignored = [d["id"] for d in leave_docs if d["durum"] != "yillik_izin"]
+    doc = MonthlySchedule(yil=req.yil, ay=req.ay, gunler=req.gunler).model_dump()
+    doc.update(istasyon_id=istasyon_id, yoksayilan_istekler=ignored)
+    doc["assignments"] = [a.model_dump() for a in build_assignments_from_days(doc["gunler"])]
+    leaves = await build_leaves_map(istasyon_id, ignored)
+    carry = await get_carryover(req.yil, req.ay, istasyon_id)
+    doc.update(gecis_kaynagi=carry["kaynak"], solve_time_ms=None)
+    tinfo = await build_targets(req.yil, req.ay, personnel, leaves, istasyon_id=istasyon_id)
+    settings = await _get_scheduler_settings(istasyon_id)
+    options = dict(
+        carryover_days=carry["gunler"],
+        targets={k: t["normal_hedef"] for k, t in tinfo.items()},
+        saglikci_max_nobet_araligi=int(settings["saglikci_max_nobet_araligi"]),
+        max_gun_asiri=int(settings["max_gun_asiri"]),
+    )
+    return doc, personnel, leaves, options
+
+
+def _draft_feedback(doc, personnel, leaves, options):
+    violations = compute_violations(doc, personnel, leaves, **options)
+    doc["ihlaller"] = [v["mesaj"] for v in violations if v["tur"] == "hard"]
+    return {"schedule": doc, "violations": violations, "valid": not doc["ihlaller"]}
+
+
+@router.post("/schedule/draft/validate")
+async def validate_draft(req: DraftPayload, istasyon_id: str = Depends(current_station)):
+    return _draft_feedback(*await _draft_context(req, istasyon_id))
+
+
+@router.post("/schedule/draft/candidates")
+async def draft_candidates(req: DraftCandidates, istasyon_id: str = Depends(current_station)):
+    doc, personnel, leaves, options = await _draft_context(req, istasyon_id)
+    if not any(day.tarih == req.tarih for day in req.gunler):
+        raise HTTPException(422, "Gün önizlemede bulunamadı.")
+    return {"adaylar": evaluate_manual_candidates(doc, req.tarih, req.slot, personnel, leaves, **options)}
+
+
+@router.post("/schedule/draft/save")
+async def save_draft(req: DraftSave, istasyon_id: str = Depends(current_station)):
+    doc, personnel, leaves, options = await _draft_context(req, istasyon_id)
+    feedback = _draft_feedback(doc, personnel, leaves, options)
+    key = {"yil": req.yil, "ay": req.ay, "istasyon_id": istasyon_id}
+    conflict = "Kayıt önizleme açıldıktan sonra değişti. Mevcut liste korunuyor."
+    if req.baseline.exists:
+        if not req.replace_existing:
+            raise HTTPException(409, "Var olan listenin üzerine yazmak için onay gerekli.")
+        original = await deps.db.schedules.find_one(key)
+        if (not original or str(original["_id"]) != req.baseline.record_id
+                or original.get("updated_at") != req.baseline.updated_at):
+            raise HTTPException(409, conflict)
+        doc["id"] = original.get("id") or doc["id"]
+        doc["created_at"] = original.get("created_at") or doc["created_at"]
+        result = await deps.db.schedules.update_one(
+            {**key, "_id": original["_id"], "updated_at": req.baseline.updated_at}, {"$set": doc}
+        )
+        if not result.matched_count:
+            raise HTTPException(409, conflict)
+    else:
+        # A unique station/year/month index also protects the concurrent first-save case.
+        try:
+            await deps.db.schedules.insert_one(dict(doc))
+        except DuplicateKeyError:
+            raise HTTPException(409, conflict) from None
+    return {"success": True, **feedback}
 
 
 @router.post("/schedule/manual")

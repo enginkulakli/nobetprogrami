@@ -440,6 +440,80 @@ def _login(client, username, password):
     return r.json()["token"]
 
 
+def _save_preview(client, headers, preview, replace=False):
+    return client.post(
+        "/api/schedule/draft/save",
+        json={**preview["schedule"], "baseline": preview["baseline"], "replace_existing": replace},
+        headers=headers,
+    )
+
+
+def test_preview_with_no_solution_and_explicit_save(api_client):
+    from unittest.mock import patch
+    from engine.cpsat_solver import SolveResult
+
+    token = _login(api_client, "admin", os.environ["ADMIN_SIFRE"])
+    admin = {"Authorization": f"Bearer {token}"}
+    a = api_client.post("/api/stations", json={"ad": "Önizleme"}, headers=admin).json()["id"]
+    b = api_client.post("/api/stations", json={"ad": "Başka istasyon"}, headers=admin).json()["id"]
+    headers = {**admin, "X-Istasyon-Id": a}
+    other = {**admin, "X-Istasyon-Id": b}
+    person = api_client.post("/api/personnel", json={
+        "ad_soyad": "Örnek Paramedik", "personel_turu": "paramedik",
+    }, headers=headers).json()["id"]
+    month = "/api/schedule/2028/2"
+    body = {"yil": 2028, "ay": 2}
+    with patch("routers.schedules_router.solve_monthly_schedule",
+               return_value=SolveResult(status="infeasible", schedule=None, errors=["Örnek"])):
+        first = api_client.post("/api/schedule/preview", json=body, headers=headers)
+        assert first.status_code == 200, first.text
+        preview = first.json()
+        assert not preview["success"]
+        assert len(preview["schedule"]["gunler"]) == 29
+        assert not api_client.get(month, headers=headers).json()["exists"]
+        assert _save_preview(api_client, other, preview).status_code == 403
+
+        # Assign someone to the wrong slot and leave all other slots blank.
+        preview["schedule"]["gunler"][0]["saglikci_2"] = person
+        candidate = api_client.post("/api/schedule/draft/candidates", json={
+            **preview["schedule"], "tarih": "2028-02-01", "slot": "saglikci_2",
+        }, headers=headers)
+        assert candidate.status_code == 200, candidate.text
+        assert candidate.json()["adaylar"][0]["mevcut"]
+        feedback = api_client.post("/api/schedule/draft/validate", json=preview["schedule"], headers=headers)
+        assert feedback.status_code == 200, feedback.text
+        assert not feedback.json()["valid"]
+        assert not api_client.get(month, headers=headers).json()["exists"]
+
+        saved = _save_preview(api_client, headers, preview)
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["success"] and not saved.json()["valid"]
+        assert _save_preview(api_client, headers, preview).status_code == 409
+        before = api_client.get(month, headers=headers).json()
+        assert before["gunler"][0]["saglikci_2"] == person
+        assert before["ihlaller"]
+
+        # Even the legacy endpoint never writes. Replacement requires explicit approval.
+        legacy = api_client.post("/api/schedule/generate", json=body, headers=headers)
+        assert legacy.status_code == 409
+        second = api_client.post("/api/schedule/preview", json=body, headers=headers).json()
+        assert api_client.get(month, headers=headers).json() == before
+        assert _save_preview(api_client, headers, second).status_code == 409
+        edit = api_client.post("/api/schedule/manual", json={
+            **body, "tarih": "2028-02-01", "slot": "saglikci_1", "personel_id": person,
+        }, headers=headers)
+        assert edit.status_code == 200, edit.text
+        assert _save_preview(api_client, headers, second, replace=True).status_code == 409
+        assert api_client.get(month, headers=headers).json()["gunler"][0]["saglikci_1"] == person
+
+        third = api_client.post("/api/schedule/preview", json=body, headers=headers).json()
+        assert _save_preview(api_client, headers, third, replace=True).status_code == 200
+        replaced = api_client.get(month, headers=headers).json()
+        assert replaced["id"] == before["id"]
+        assert replaced["gunler"][0]["saglikci_1"] is None
+        assert not api_client.get(month, headers=other).json()["exists"]
+
+
 def test_12_full_api_manual_freedom_colors_exports_isolation_and_version(api_client):
     """Senaryo 32-38, 41-43, 51-56: Uçtan uca HTTP API + MongoMock testi."""
     # 43) Backend sürüm bilgisi & FRONTEND VERSION uyumluluğu
@@ -513,10 +587,13 @@ def test_12_full_api_manual_freedom_colors_exports_isolation_and_version(api_cli
     assert rs.status_code == 200 and rs.json()["max_gun_asiri"] == 2
 
     # Otomatik liste oluştur
-    gen = api_client.post("/api/schedule/generate", json={"yil": 2026, "ay": 10}, headers=ha)
+    gen = api_client.post("/api/schedule/preview", json={"yil": 2026, "ay": 10}, headers=ha)
     assert gen.status_code == 200, gen.text
     gdata = gen.json()
     assert gdata["success"] is True and gdata["solver_status"] in ("optimal", "feasible")
+    assert not api_client.get("/api/schedule/2026/10", headers=ha).json()["exists"]
+    saved = _save_preview(api_client, ha, gdata)
+    assert saved.status_code == 200, saved.text
 
     # 33, 34, 56) Manuel seçim ekranı: TÜM 12 personel dönmeli (yeşil + kırmızı + çalışma saatleri)
     cand_r = api_client.post(
@@ -638,8 +715,10 @@ def test_13_no_automatic_color_assigned_and_uncolored_excel_pdf(api_client):
             assert p["renk"] == ""
 
     # Liste üret -> Excel'de renkli personelde #16A34A dolgusu, renksiz personelde dolgu YOK (patternType is None)
-    gen = api_client.post("/api/schedule/generate", json={"yil": 2026, "ay": 10}, headers=h).json()
+    gen = api_client.post("/api/schedule/preview", json={"yil": 2026, "ay": 10}, headers=h).json()
     assert gen["success"] is True
+    saved = _save_preview(api_client, h, gen)
+    assert saved.status_code == 200, saved.text
     wb = openpyxl.load_workbook(io.BytesIO(api_client.get("/api/schedule/2026/10/export/excel", headers=h).content))
     ws = wb.active
     colored_name = people[0]["ad_soyad"]

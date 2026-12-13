@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   MONTHS_TR,
@@ -63,6 +63,11 @@ export default function Schedule() {
   const [yil, setYil] = useState(new Date().getFullYear());
   const [ay, setAy] = useState(new Date().getMonth() + 1);
   const [schedule, setSchedule] = useState(null);
+  const [draftBaseline, setDraftBaseline] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const monthLoad = useRef(0);
+  const candidateLoad = useRef(0);
+  const draftMode = draftBaseline !== null;
   const [errors, setErrors] = useState([]);
   const [warnings, setWarnings] = useState([]);
   const [diagnostics, setDiagnostics] = useState([]);
@@ -121,47 +126,68 @@ export default function Schedule() {
     applyViolationsList(r.data.violations || []);
   };
 
-  const loadSchedule = async (preserveFeedback = false) => {
-    const r = await api.get(`/schedule/${yil}/${ay}`);
-    if (r.data.exists) {
-      setSchedule(r.data);
-      if (!preserveFeedback) {
-        setErrors([]);
-        setWarnings([]);
-        setDiagnostics([]);
-        setAlternatives([]);
-        setSolverStatus(r.data.solver_status || null);
-      }
-      try {
-        await loadViolations();
-      } catch {
-        applyViolationsList([]);
-      }
-    } else {
-      setSchedule(null);
-      if (!preserveFeedback) {
-        setErrors([]);
-        setWarnings([]);
-        setDiagnostics([]);
-        setAlternatives([]);
-        setSolverStatus(null);
-      }
+  const loadSchedule = async () => {
+    const request = ++monthLoad.current;
+    try {
+      const r = await api.get(`/schedule/${yil}/${ay}`);
+      if (monthLoad.current !== request) return;
+      const saved = r.data.exists && Array.isArray(r.data.gunler) ? r.data : null;
+      setSchedule(saved);
+      setErrors([]);
+      setWarnings([]);
+      setDiagnostics([]);
+      setAlternatives([]);
+      setConflicts([]);
+      setHint(null);
+      setSolverStatus(saved?.solver_status || null);
       applyViolationsList([]);
+      if (saved) {
+        try {
+          const v = await api.get(`/schedule/${yil}/${ay}/violations`);
+          if (monthLoad.current === request) applyViolationsList(v.data.violations || []);
+        } catch {
+          // A warning request cannot make a readable saved list disappear.
+        }
+      }
+    } catch (e) {
+      if (monthLoad.current === request) toast.error("Kayıtlı liste açılamadı: " + formatApiError(e));
     }
   };
 
-  useEffect(() => { loadSchedule(false); }, [yil, ay]);
+  useEffect(() => {
+    setSchedule(null);
+    loadSchedule();
+    return () => { monthLoad.current += 1; };
+  }, [yil, ay]);
+  useEffect(() => {
+    if (!draftMode) return;
+    const warn = (event) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [draftMode]);
+
   useEffect(() => {
     if (selectedPid && !selectablePersonnel.some((p) => p.id === selectedPid)) {
       setSelectedPersonId("__none__");
     }
   }, [selectedPid, selectablePersonnel]);
 
+  const draftPayload = (doc) => ({
+    yil: doc.yil,
+    ay: doc.ay,
+    istasyon_id: doc.istasyon_id,
+    gunler: doc.gunler,
+    yoksayilan_istekler: doc.yoksayilan_istekler || [],
+  });
+
   const generate = async (extra = {}) => {
+    if (busy || loading) return;
+    if (draftMode && !window.confirm("Kaydedilmemiş önizleme yeniden oluşturulsun mu?")) return;
+    monthLoad.current += 1;
     setLoading(true);
     setConflictOpen(false);
     try {
-      const r = await api.post("/schedule/generate", { yil, ay, ...extra });
+      const r = await api.post("/schedule/preview", { ...extra, yil, ay });
       const data = r.data || {};
       setSolverStatus(data.solver_status || null);
       setErrors(data.errors || []);
@@ -170,19 +196,23 @@ export default function Schedule() {
       setAlternatives(data.alternatives || []);
       setConflicts(data.conflicts || []);
       setHint(data.ipucu || null);
-      setRefreshKey((k) => k + 1);
-
-      // Uyarı/tanı durumunu silmeden kayıtlı listeyi yenile
-      await loadSchedule(true);
-
+      if (!data.baseline || !Array.isArray(data.schedule?.gunler)) {
+        throw new Error("Düzenlenebilir önizleme alınamadı.");
+      }
+      const doc = data.schedule;
+      setDraftBaseline(data.baseline);
+      setSchedule(doc);
+      applyViolationsList([]);
+      try {
+        const v = await api.post("/schedule/draft/validate", draftPayload(doc));
+        applyViolationsList(v.data.violations);
+      } catch {
+        toast.warning("Önizleme hazır; uygunluk uyarıları şu an alınamadı.");
+      }
       if (data.success) {
-        toast.success(
-          `Nöbet listesi oluşturuldu (${data.solver_status === "optimal" ? "Optimal" : "Geçerli"}, ${Math.round(data.solve_time_ms || 0)} ms)`
-        );
-      } else if (data.solver_status === "timeout") {
-        toast.warning("Çözücü zaman aşımına uğradı; tekrar deneyebilir veya süreyi artırabilirsiniz.");
+        toast.success("Önizleme hazır. Henüz kaydedilmedi.");
       } else {
-        toast.error(`Geçerli liste oluşturulamadı (${(data.errors || []).length} neden tespit edildi)`);
+        toast.warning("Otomatik sonuç tamamlanamadı. Önizlemeyi elle düzenleyebilirsiniz.");
       }
     } catch (e) {
       toast.error("Oluşturulamadı: " + formatApiError(e));
@@ -191,8 +221,50 @@ export default function Schedule() {
     }
   };
 
+  const saveDraft = async () => {
+    if (!draftMode || !schedule || busy || loading) return;
+    if (draftBaseline.exists && !window.confirm("Bu istasyonun bu ay için kayıtlı listesi değiştirilecek. Kaydedilsin mi?")) return;
+    setBusy(true);
+    try {
+      const { data } = await api.post("/schedule/draft/save", {
+        ...draftPayload(schedule),
+        baseline: draftBaseline,
+        replace_existing: draftBaseline.exists,
+      });
+      setSchedule({ exists: true, ...data.schedule });
+      setDraftBaseline(null);
+      setSolverStatus(null);
+      setErrors([]);
+      setWarnings([]);
+      setAlternatives([]);
+      setConflicts([]);
+      setHint(null);
+      applyViolationsList(data.violations);
+      setRefreshKey((k) => k + 1);
+      if (data.valid) toast.success("Nöbet listesi kaydedildi.");
+      else toast.warning("Nöbet listesi uyarılarıyla kaydedildi. Daha sonra düzeltebilirsiniz.");
+    } catch (e) {
+      toast.error("Önizleme kaydedilemedi: " + formatApiError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const discardDraft = async () => {
+    if (!draftMode || busy || loading || !window.confirm("Kaydedilmemiş önizleme kapatılsın mı?")) return;
+    setBusy(true);
+    setEditing(null);
+    setDraftBaseline(null);
+    setSchedule(null);
+    try {
+      await loadSchedule();
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const doApplyTemplate = async () => {
-    if (!tplId) return;
+    if (!tplId || draftMode || loading || busy) return;
     try {
       await applyTemplate(tplId, yil, ay);
       loadPersonnel();
@@ -202,16 +274,41 @@ export default function Schedule() {
   };
 
   const openEdit = (tarih, slot, currentPid, swap = false) => {
+    if (busy || loading) return;
+    const request = ++candidateLoad.current;
     setEditing({ tarih, slot, currentPid, swap });
     setCandidates(null);
-    api.post("/schedule/candidates", { yil, ay, tarih, slot })
-      .then((r) => setCandidates(r.data.adaylar || []))
-      .catch(() => setCandidates([]));
+    api.post(draftMode ? "/schedule/draft/candidates" : "/schedule/candidates", {
+      ...(draftMode ? draftPayload(schedule) : { yil, ay }), tarih, slot,
+    })
+      .then((r) => { if (request === candidateLoad.current) setCandidates(r.data.adaylar || []); })
+      .catch((e) => {
+        if (request !== candidateLoad.current) return;
+        setCandidates([]);
+        toast.error("Personel seçenekleri alınamadı: " + formatApiError(e));
+      });
   };
 
   const applyEdit = async (newPid) => {
-    if (!editing) return;
+    if (!editing || busy || loading) return;
+    setBusy(true);
     try {
+      if (draftMode) {
+        const changed = {
+          ...schedule,
+          gunler: schedule.gunler.map((day) => day.tarih === editing.tarih
+            ? { ...day, [editing.slot]: newPid || null } : day),
+        };
+        const { data } = await api.post("/schedule/draft/validate", draftPayload(changed));
+        setSchedule(data.schedule);
+        setSolverStatus(null);
+        setErrors([]);
+        setWarnings([]);
+        setAlternatives([]);
+        applyViolationsList(data.violations);
+        setEditing(null);
+        return;
+      }
       const res = await api.post("/schedule/manual", {
         yil,
         ay,
@@ -234,7 +331,9 @@ export default function Schedule() {
       }
       setEditing(null);
     } catch (e) {
-      toast.error("Kaydedilemedi: " + formatApiError(e));
+      toast.error("Atama değiştirilemedi: " + formatApiError(e));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -255,7 +354,7 @@ export default function Schedule() {
   };
 
   const deleteSchedule = async () => {
-    if (!schedule) return;
+    if (!schedule || draftMode || busy || loading) return;
     if (!window.confirm("Bu ayın tüm nöbet listesini silmek istediğinize emin misiniz?")) return;
     try {
       await api.delete("/schedule", { params: { yil, ay } });
@@ -307,7 +406,7 @@ export default function Schedule() {
           <div className="flex flex-wrap items-end gap-2">
             <div>
               <div className="text-xs font-semibold text-muted-foreground mb-1">Yıl</div>
-              <Select value={String(yil)} onValueChange={(v) => setYil(Number(v))}>
+              <Select disabled={draftMode || loading || busy} value={String(yil)} onValueChange={(v) => setYil(Number(v))}>
                 <SelectTrigger className="w-24" data-testid="schedule-year"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {yearOptions.map((y) => <SelectItem key={y} value={String(y)}>{y}</SelectItem>)}
@@ -316,14 +415,14 @@ export default function Schedule() {
             </div>
             <div>
               <div className="text-xs font-semibold text-muted-foreground mb-1">Ay</div>
-              <Select value={String(ay)} onValueChange={(v) => setAy(Number(v))}>
+              <Select disabled={draftMode || loading || busy} value={String(ay)} onValueChange={(v) => setAy(Number(v))}>
                 <SelectTrigger className="w-36" data-testid="schedule-month"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {MONTHS_TR.map((m, i) => <SelectItem key={i} value={String(i + 1)}>{m}</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>
-            {templates.length > 0 && (
+            {!draftMode && templates.length > 0 && (
               <div>
                 <div className="text-xs font-semibold text-muted-foreground mb-1">Şablon</div>
                 <div className="flex gap-1">
@@ -355,10 +454,16 @@ export default function Schedule() {
                 </Select>
               </div>
             )}
-            <Button onClick={() => generate()} disabled={loading} data-testid="generate-btn">
+            <Button onClick={() => generate()} disabled={loading || busy} data-testid="generate-btn">
               <Sparkles className="w-4 h-4 mr-2" /> {loading ? "Optimize Ediliyor..." : "Oluştur"}
             </Button>
-            {schedule && (
+            {draftMode && (
+              <>
+                <Button onClick={saveDraft} disabled={busy || loading} data-testid="save-preview-btn">Kaydet</Button>
+                <Button variant="outline" onClick={discardDraft} disabled={busy || loading} data-testid="discard-preview-btn">Vazgeç</Button>
+              </>
+            )}
+            {schedule && !draftMode && (
               <>
                 <Button variant="outline" onClick={exportExcel} data-testid="export-excel-btn"><FileSpreadsheet className="w-4 h-4 mr-2" />Excel</Button>
                 <Button variant="outline" onClick={exportPdf} data-testid="export-pdf-btn"><FileText className="w-4 h-4 mr-2" />PDF</Button>
@@ -371,6 +476,13 @@ export default function Schedule() {
             )}
           </div>
         </div>
+
+        {draftMode && (
+          <div role="status" className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950" data-testid="schedule-preview-banner">
+            Önizleme, henüz kaydedilmedi. Hücreleri düzenleyebilir veya boş bırakabilirsiniz.
+            Eksikler ve kural ihlalleri kaydetmeyi engellemez. Sayfadan ayrılırsanız kaydedilmemiş değişiklikler kaybolur.
+          </div>
+        )}
 
         {/* Çözümsüzlük / Zaman Aşımı ve Doğrulanmış Çözüm Alternatifleri Kartı */}
         {(errors.length > 0 || solverStatus === "infeasible" || solverStatus === "timeout") && (
@@ -414,7 +526,7 @@ export default function Schedule() {
                           <Button
                             size="sm"
                             variant="outline"
-                            disabled={loading}
+                            disabled={loading || busy}
                             onClick={() => generate(alt.onerilen_parametreler)}
                             data-testid={`apply-alt-${alt.id}`}
                           >
@@ -575,6 +687,7 @@ export default function Schedule() {
               <div className="max-h-96 overflow-y-auto space-y-1.5 pr-1" data-testid="candidate-list">
                 <button
                   type="button"
+                  disabled={busy}
                   onClick={() => applyEdit(null)}
                   className="w-full text-left px-3 py-2.5 rounded-md border border-dashed border-border hover:bg-secondary text-sm font-semibold text-muted-foreground"
                   data-testid="clear-slot-btn"
@@ -594,6 +707,7 @@ export default function Schedule() {
                     <button
                       type="button"
                       key={c.personel_id}
+                      disabled={busy}
                       onClick={() => applyEdit(c.personel_id)}
                       data-testid={`assign-${c.personel_id}`}
                       data-uygun={String(isGreen)}
