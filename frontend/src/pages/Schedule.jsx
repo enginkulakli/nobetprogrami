@@ -397,7 +397,7 @@ export default function Schedule() {
               )}
               {schedule && hardViolationsCount > 0 && (
                 <Badge variant="outline" className="bg-red-100 text-red-800 border-red-200" data-testid="draft-violation-badge">
-                  <AlertTriangle className="w-3 h-3 mr-1" /> {hardViolationsCount} Kural İhlali (Taslak)
+                  <AlertTriangle className="w-3 h-3 mr-1" /> {hardViolationsCount} Kural İhlali{draftMode ? " (Önizleme)" : ""}
                 </Badge>
               )}
             </div>
